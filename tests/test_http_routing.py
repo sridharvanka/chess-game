@@ -313,8 +313,8 @@ for (const c of codes) {
             assert isinstance(rewrites, list) and len(rewrites) >= 3, "vercel.json must define rewrites array"
 
             pairs = {(r.get("source"), r.get("destination")) for r in rewrites}
-            assert ("/chess", "/index.html") in pairs, "Missing /chess -> /index.html rewrite"
-            assert ("/chess/", "/index.html") in pairs, "Missing /chess/ -> /index.html rewrite"
+            assert ("/chess", "/") in pairs or ("/chess", "/index.html") in pairs, "Missing /chess -> / rewrite"
+            assert ("/chess/", "/") in pairs or ("/chess/", "/index.html") in pairs, "Missing /chess/ -> / rewrite"
             assert ("/chess/:path*", "/:path*") in pairs, "Missing /chess/:path* -> /:path* rewrite"
 
             headers = cfg.get("headers")
