@@ -610,6 +610,21 @@ test('AI vs AI 24-ply self-play completes cleanly with zero illegal moves', () =
   log(`    (Self-play: ${plies} plies in ${dt}ms, avg ${Math.round(dt / Math.max(1, plies))}ms/ply, line: ${eng.getSanHistory().slice(0, 10).join(' ')}...)`);
 });
 
+test('All 5 bot strength tiers define valid pacing delays and monotonic search depth', () => {
+  const expected = ['beginner', 'casual', 'club', 'tactical', 'master'];
+  let prevDepth = 0;
+  for (const id of expected) {
+    const preset = DIFFICULTIES[id];
+    assert(preset, `Missing difficulty preset ${id}`);
+    assert(preset.depth >= prevDepth, `Expected monotonic depth for ${id}`);
+    prevDepth = preset.depth;
+    assert(Array.isArray(preset.thinkDelayMs) && preset.thinkDelayMs.length === 2, `Missing thinkDelayMs on ${id}`);
+    const [minMs, maxMs] = preset.thinkDelayMs;
+    assert(minMs >= 700 && maxMs > minMs && maxMs <= 1600, `Unexpected thinkDelayMs for ${id}: ${minMs}-${maxMs}`);
+    assert(preset.description && preset.description.length > 10, `Missing description on ${id}`);
+  }
+});
+
 // ============================================================================
 // 8. Coach Verification
 // ============================================================================

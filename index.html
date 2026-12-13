@@ -70,9 +70,17 @@
                 <span class="player-avatar" id="top-avatar" aria-hidden="true">♚</span>
                 <div class="player-text">
                   <div class="player-name-row">
-                    <span class="player-name" id="top-player-name">StockCoach AI</span>
-                    <span class="player-badge" id="top-player-badge">Club</span>
+                    <span class="player-name" id="top-player-name">Chess Studio AI</span>
+                    <span class="player-badge" id="top-player-badge">Casual ~1000</span>
+                    <select class="strength-select" id="top-strength-select" aria-label="Bot strength" title="Choose bot strength">
+                      <option value="beginner">Beginner · ~600</option>
+                      <option value="casual" selected>Casual · ~1000</option>
+                      <option value="club">Club · ~1500</option>
+                      <option value="tactical">Tactical · ~1850</option>
+                      <option value="master">Master · ~2100</option>
+                    </select>
                     <span class="thinking-pill hidden" id="top-thinking">Thinking…</span>
+                    <span class="bot-move-pill hidden" id="top-last-move"></span>
                   </div>
                   <div class="captured-row" id="top-captured"></div>
                 </div>
@@ -126,7 +134,15 @@
                   <div class="player-name-row">
                     <span class="player-name" id="bottom-player-name">You</span>
                     <span class="player-badge" id="bottom-player-badge">White</span>
+                    <select class="strength-select hidden" id="bottom-strength-select" aria-label="Bot strength" title="Choose bot strength">
+                      <option value="beginner">Beginner · ~600</option>
+                      <option value="casual" selected>Casual · ~1000</option>
+                      <option value="club">Club · ~1500</option>
+                      <option value="tactical">Tactical · ~1850</option>
+                      <option value="master">Master · ~2100</option>
+                    </select>
                     <span class="thinking-pill hidden" id="bottom-thinking">Thinking…</span>
+                    <span class="bot-move-pill hidden" id="bottom-last-move"></span>
                   </div>
                   <div class="captured-row" id="bottom-captured"></div>
                 </div>
@@ -157,8 +173,49 @@
         </div>
       </section>
 
-      <!-- Right Sidebar: Coach, Setup & Notation -->
+      <!-- Right Sidebar: Setup, Coach & Notation -->
       <aside class="sidebar" aria-label="Chess Coach and Game Controls">
+        <!-- Game Setup & Bot Strength Controls (Prominent) -->
+        <section class="panel setup-panel" aria-label="Game Settings">
+          <div class="setup-row">
+            <span class="setup-label">Play As</span>
+            <div class="segmented" role="group" aria-label="Play as">
+              <button type="button" class="seg-btn active" data-side="w">White</button>
+              <button type="button" class="seg-btn" data-side="b">Black</button>
+              <button type="button" class="seg-btn" data-side="2p">2-Player</button>
+            </div>
+          </div>
+          <div class="strength-block" id="difficulty-row">
+            <div class="strength-header">
+              <span class="setup-label">Bot Strength</span>
+              <span class="strength-elo-pill" id="strength-elo-pill">Casual · ~1000</span>
+            </div>
+            <div class="strength-grid" role="group" aria-label="Bot Strength">
+              <button type="button" class="strength-btn" data-diff="beginner">
+                <span class="s-name">Beginner</span>
+                <span class="s-elo">600</span>
+              </button>
+              <button type="button" class="strength-btn active" data-diff="casual">
+                <span class="s-name">Casual</span>
+                <span class="s-elo">1000</span>
+              </button>
+              <button type="button" class="strength-btn" data-diff="club">
+                <span class="s-name">Club</span>
+                <span class="s-elo">1500</span>
+              </button>
+              <button type="button" class="strength-btn" data-diff="tactical">
+                <span class="s-name">Tactical</span>
+                <span class="s-elo">1850</span>
+              </button>
+              <button type="button" class="strength-btn" data-diff="master">
+                <span class="s-name">Master</span>
+                <span class="s-elo">2100</span>
+              </button>
+            </div>
+            <p class="strength-desc" id="strength-desc">Approachable everyday play that spots obvious threats.</p>
+          </div>
+        </section>
+
         <!-- Opening Explorer Strip -->
         <div class="panel opening-panel">
           <div class="opening-header">
@@ -246,26 +303,6 @@
                 <span class="q-count" id="stat-blunder">0</span>
                 <span class="q-name">Blunder</span>
               </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- Game Setup Controls -->
-        <section class="panel setup-panel" aria-label="Game Settings">
-          <div class="setup-row">
-            <span class="setup-label">Mode</span>
-            <div class="segmented" role="group" aria-label="Play as">
-              <button type="button" class="seg-btn active" data-side="w">White</button>
-              <button type="button" class="seg-btn" data-side="b">Black</button>
-              <button type="button" class="seg-btn" data-side="2p">2-Player</button>
-            </div>
-          </div>
-          <div class="setup-row" id="difficulty-row">
-            <span class="setup-label">AI Level</span>
-            <div class="segmented" role="group" aria-label="AI Difficulty">
-              <button type="button" class="seg-btn" data-diff="casual">Casual</button>
-              <button type="button" class="seg-btn active" data-diff="club">Club</button>
-              <button type="button" class="seg-btn" data-diff="tactical">Tactical</button>
             </div>
           </div>
         </section>

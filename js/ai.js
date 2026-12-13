@@ -19,39 +19,73 @@ import {
 export const MATE_SCORE = 30000;
 export const MATE_THRESHOLD = 29000;
 
+export const DIFFICULTY_ORDER = Object.freeze(['beginner', 'casual', 'club', 'tactical', 'master']);
+
 export const DIFFICULTIES = Object.freeze({
+  beginner: Object.freeze({
+    id: 'beginner',
+    label: 'Beginner',
+    elo: '~600',
+    description: 'Relaxed & forgiving — great for learning and practicing fundamentals.',
+    depth: 1,
+    quiescenceDepth: 1,
+    timeLimitMs: 140,
+    noiseCp: 160,
+    suboptimalChance: 0.62,
+    bookChance: 0.2,
+    thinkDelayMs: Object.freeze([750, 1050])
+  }),
   casual: Object.freeze({
     id: 'casual',
     label: 'Casual',
     elo: '~1000',
+    description: 'Approachable everyday play that spots obvious threats.',
     depth: 2,
     quiescenceDepth: 2,
     timeLimitMs: 220,
     noiseCp: 45,
     suboptimalChance: 0.32,
-    bookChance: 0.7
+    bookChance: 0.7,
+    thinkDelayMs: Object.freeze([800, 1150])
   }),
   club: Object.freeze({
     id: 'club',
     label: 'Club',
     elo: '~1500',
+    description: 'Solid opening theory and tactical awareness.',
     depth: 3,
     quiescenceDepth: 4,
     timeLimitMs: 380,
     noiseCp: 10,
     suboptimalChance: 0.08,
-    bookChance: 0.9
+    bookChance: 0.9,
+    thinkDelayMs: Object.freeze([850, 1200])
   }),
   tactical: Object.freeze({
     id: 'tactical',
     label: 'Tactical',
-    elo: '~1950',
+    elo: '~1850',
+    description: 'Sharp calculation that punishes inaccuracies and hanging pieces.',
     depth: 4,
     quiescenceDepth: 6,
     timeLimitMs: 550,
     noiseCp: 0,
     suboptimalChance: 0,
-    bookChance: 1.0
+    bookChance: 1.0,
+    thinkDelayMs: Object.freeze([900, 1250])
+  }),
+  master: Object.freeze({
+    id: 'master',
+    label: 'Master',
+    elo: '~2100',
+    description: 'Deep search, strong endgame technique, and relentless precision.',
+    depth: 5,
+    quiescenceDepth: 7,
+    timeLimitMs: 800,
+    noiseCp: 0,
+    suboptimalChance: 0,
+    bookChance: 1.0,
+    thinkDelayMs: Object.freeze([950, 1350])
   })
 });
 

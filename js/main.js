@@ -103,13 +103,15 @@ const sound = new SoundFX();
 
 const state = {
   mode: 'w', // 'w' (human White vs AI), 'b' (human Black vs AI), '2p' (local 2-player)
-  difficulty: 'club',
+  difficulty: 'casual',
   flipped: false,
   autoCoach: true,
   selectedSquare: -1,
   legalTargets: [],
   pendingPromotion: null, // { from, to, color }
   aiThinking: false,
+  lastBotMove: null, // { from, to, san, ply }
+  animateBotSq: -1,
   gameGeneration: 0,
   evalScoreWhite: 0,
   currentHint: null, // cached hint object for current FEN
@@ -147,8 +149,12 @@ const el = {
   bottomName: document.getElementById('bottom-player-name'),
   topBadge: document.getElementById('top-player-badge'),
   bottomBadge: document.getElementById('bottom-player-badge'),
+  topStrengthSelect: document.getElementById('top-strength-select'),
+  bottomStrengthSelect: document.getElementById('bottom-strength-select'),
   topThinking: document.getElementById('top-thinking'),
   bottomThinking: document.getElementById('bottom-thinking'),
+  topLastMove: document.getElementById('top-last-move'),
+  bottomLastMove: document.getElementById('bottom-last-move'),
   topCaptured: document.getElementById('top-captured'),
   bottomCaptured: document.getElementById('bottom-captured'),
   topTurnPill: document.getElementById('top-turn-pill'),
@@ -188,6 +194,8 @@ const el = {
   fenInput: document.getElementById('fen-input'),
   btnLoadFen: document.getElementById('btn-load-fen'),
   difficultyRow: document.getElementById('difficulty-row'),
+  strengthEloPill: document.getElementById('strength-elo-pill'),
+  strengthDesc: document.getElementById('strength-desc'),
   promoModal: document.getElementById('promotion-modal'),
   promoOptions: document.getElementById('promotion-options'),
   gameoverModal: document.getElementById('gameover-modal'),
@@ -306,6 +314,9 @@ function renderBoard() {
         if (state.drag.active && state.drag.from === sq) {
           pieceWrap.classList.add('dragging-origin');
         }
+        if (state.animateBotSq === sq) {
+          pieceWrap.classList.add('bot-just-moved');
+        }
         pieceWrap.setAttribute('aria-label', getPieceLabel(piece));
         pieceWrap.innerHTML = getPieceSvg(piece);
         sqEl.appendChild(pieceWrap);
@@ -388,22 +399,42 @@ function renderCaptured(container, pieces, materialAdvantage) {
   }
 }
 
+function renderDifficultyControls() {
+  const diffPreset = DIFFICULTIES[state.difficulty] || DIFFICULTIES.casual;
+  el.topStrengthSelect.value = diffPreset.id;
+  el.bottomStrengthSelect.value = diffPreset.id;
+  el.strengthEloPill.textContent = `${diffPreset.label} · ${diffPreset.elo}`;
+  el.strengthDesc.textContent = diffPreset.description;
+  document.querySelectorAll('[data-diff]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.diff === diffPreset.id);
+  });
+}
+
 function renderPlayerStrips() {
   const bottomColor = state.flipped ? BLACK : WHITE;
   const topColor = oppositeColor(bottomColor);
-  const diffPreset = DIFFICULTIES[state.difficulty] || DIFFICULTIES.club;
+  const diffPreset = DIFFICULTIES[state.difficulty] || DIFFICULTIES.casual;
   const mat = engine.getMaterialSummary();
   const status = engine.getGameStatus();
+  const showLastBotMove = Boolean(
+    state.mode !== '2p' &&
+    !state.aiThinking &&
+    state.lastBotMove &&
+    state.lastBotMove.ply === engine.history.length
+  );
 
   const describeSide = (color) => {
     const isHuman = state.mode === '2p' || state.mode === color;
+    const isBot = state.mode !== '2p' && !isHuman;
     return {
+      isBot,
       avatar: color === WHITE ? '♔' : '♚',
       name: state.mode === '2p' ? (color === WHITE ? 'White Player' : 'Black Player') : (isHuman ? 'You' : 'Chess Studio AI'),
       badge: state.mode === '2p' ? (color === WHITE ? 'White' : 'Black') : (isHuman ? (color === WHITE ? 'White' : 'Black') : `${diffPreset.label} ${diffPreset.elo}`),
       captured: color === WHITE ? mat.capturedByWhite : mat.capturedByBlack,
       adv: color === WHITE ? Math.max(0, mat.diff) : Math.max(0, -mat.diff),
-      thinking: !isHuman && state.aiThinking,
+      thinking: isBot && state.aiThinking,
+      botMoveSan: isBot && showLastBotMove ? state.lastBotMove.san : '',
       active: !status.over && engine.turn === color
     };
   };
@@ -414,7 +445,11 @@ function renderPlayerStrips() {
   el.topAvatar.textContent = top.avatar;
   el.topName.textContent = top.name;
   el.topBadge.textContent = top.badge;
+  el.topBadge.classList.toggle('hidden', top.isBot);
+  el.topStrengthSelect.classList.toggle('hidden', !top.isBot);
   el.topThinking.classList.toggle('hidden', !top.thinking);
+  el.topLastMove.textContent = top.botMoveSan ? `Played ${top.botMoveSan}` : '';
+  el.topLastMove.classList.toggle('hidden', !top.botMoveSan);
   el.topStrip.classList.toggle('active-turn', top.active);
   el.topTurnPill.textContent = top.active ? (top.thinking ? '' : 'To move') : '';
   renderCaptured(el.topCaptured, top.captured, top.adv);
@@ -422,10 +457,16 @@ function renderPlayerStrips() {
   el.bottomAvatar.textContent = bot.avatar;
   el.bottomName.textContent = bot.name;
   el.bottomBadge.textContent = bot.badge;
+  el.bottomBadge.classList.toggle('hidden', bot.isBot);
+  el.bottomStrengthSelect.classList.toggle('hidden', !bot.isBot);
   el.bottomThinking.classList.toggle('hidden', !bot.thinking);
+  el.bottomLastMove.textContent = bot.botMoveSan ? `Played ${bot.botMoveSan}` : '';
+  el.bottomLastMove.classList.toggle('hidden', !bot.botMoveSan);
   el.bottomStrip.classList.toggle('active-turn', bot.active);
   el.bottomTurnPill.textContent = bot.active ? (state.mode === '2p' ? 'To move' : (isHumanTurn() ? 'Your turn' : '')) : '';
   renderCaptured(el.bottomCaptured, bot.captured, bot.adv);
+
+  renderDifficultyControls();
 }
 
 function renderEvalBar() {
@@ -559,7 +600,7 @@ function renderCoachFeedback(analysis) {
 
 function updateButtons() {
   const status = engine.getGameStatus();
-  el.btnUndo.disabled = engine.history.length === 0 || state.aiThinking;
+  el.btnUndo.disabled = engine.history.length === 0;
   el.btnRedo.disabled = engine.redoStack.length === 0 || state.aiThinking;
   el.btnHint.disabled = status.over || state.aiThinking || !isHumanTurn();
   el.difficultyRow.classList.toggle('hidden', state.mode === '2p');
@@ -594,6 +635,8 @@ function executeHumanMove(move) {
   clearHint();
   state.bestArrow = null;
   state.showBestArrow = true;
+  state.lastBotMove = null;
+  state.animateBotSq = -1;
 
   // Play tactile sound
   const status = engine.getGameStatus();
@@ -646,41 +689,75 @@ function executeHumanMove(move) {
 function triggerAiMove(gen) {
   if (gen !== state.gameGeneration || engine.getGameStatus().over || !isAiTurn()) return;
 
+  const preset = DIFFICULTIES[state.difficulty] || DIFFICULTIES.casual;
+  const [minDelay, maxDelay] = preset.thinkDelayMs || [800, 1150];
+  const targetDelayMs = minDelay + Math.floor(Math.random() * Math.max(1, maxDelay - minDelay + 1));
+  const startedAt = Date.now();
+
   state.aiThinking = true;
   renderPlayerStrips();
   updateButtons();
 
+  // Yield briefly so the player's move and the "Thinking…" indicator paint cleanly first
   setTimeout(() => {
     if (gen !== state.gameGeneration) return;
 
     const result = searchBestMove(engine, { difficulty: state.difficulty });
-    state.aiThinking = false;
+    const elapsed = Date.now() - startedAt;
+    const remainingDelay = Math.max(0, targetDelayMs - elapsed);
 
-    if (!result || !result.move) {
+    const commitBotMove = () => {
+      if (gen !== state.gameGeneration) return;
+
+      state.aiThinking = false;
+
+      if (!result || !result.move) {
+        renderAll();
+        return;
+      }
+
+      const record = engine.makeMove(result.move);
+      if (!record) {
+        renderAll();
+        return;
+      }
+
+      state.evalScoreWhite = result.scoreWhite;
+      state.lastBotMove = {
+        from: record.move.from,
+        to: record.move.to,
+        san: record.san,
+        ply: engine.history.length
+      };
+      state.animateBotSq = record.move.to;
+
+      const status = engine.getGameStatus();
+
+      if (status.over) sound.playGameOver();
+      else if (status.inCheck) sound.playCheck();
+      else if (record.move.captured) sound.playCapture();
+      else sound.playMove();
+
       renderAll();
-      return;
+
+      setTimeout(() => {
+        if (gen !== state.gameGeneration) return;
+        if (state.animateBotSq === record.move.to) {
+          state.animateBotSq = -1;
+        }
+      }, 500);
+
+      if (status.over) {
+        showGameOverModal(status);
+      }
+    };
+
+    if (remainingDelay > 0) {
+      setTimeout(commitBotMove, remainingDelay);
+    } else {
+      commitBotMove();
     }
-
-    const record = engine.makeMove(result.move);
-    if (!record) {
-      renderAll();
-      return;
-    }
-
-    state.evalScoreWhite = result.scoreWhite;
-    const status = engine.getGameStatus();
-
-    if (status.over) sound.playGameOver();
-    else if (status.inCheck) sound.playCheck();
-    else if (record.move.captured) sound.playCapture();
-    else sound.playMove();
-
-    renderAll();
-
-    if (status.over) {
-      showGameOverModal(status);
-    }
-  }, 55);
+  }, 45);
 }
 
 // ============================================================================
@@ -926,6 +1003,8 @@ window.addEventListener('pointercancel', finishPointerDrag);
 function startNewGame({ customFen = null } = {}) {
   state.gameGeneration++;
   state.aiThinking = false;
+  state.lastBotMove = null;
+  state.animateBotSq = -1;
   clearSelection();
   clearHint();
   closePromotionModal();
@@ -955,17 +1034,21 @@ function startNewGame({ customFen = null } = {}) {
 }
 
 function undoMove() {
-  if (state.aiThinking || engine.history.length === 0) return;
+  if (engine.history.length === 0) return;
+  const wasThinking = state.aiThinking;
   state.gameGeneration++;
+  state.aiThinking = false;
+  state.lastBotMove = null;
+  state.animateBotSq = -1;
   el.gameoverModal.classList.add('hidden');
   clearSelection();
   clearHint();
   state.bestArrow = null;
 
-  // Against AI, undo back to the human player's turn (usually 2 plies, or 1 if AI hasn't moved yet)
+  // Against AI, undo back to the human player's turn (1 ply if bot was still thinking, else 2 plies)
   if (state.mode !== '2p') {
     engine.undo();
-    if (engine.history.length > 0 && engine.turn !== state.mode) {
+    if (!wasThinking && engine.history.length > 0 && engine.turn !== state.mode) {
       engine.undo();
     }
   } else {
@@ -1089,16 +1172,21 @@ document.querySelectorAll('[data-side]').forEach((btn) => {
   });
 });
 
-// Difficulty Selector
+// Bot Strength Selector (synced across sidebar buttons & board player strip dropdowns)
+function setDifficulty(diff) {
+  if (!DIFFICULTIES[diff] || diff === state.difficulty) return;
+  state.difficulty = diff;
+  renderPlayerStrips();
+  const preset = DIFFICULTIES[diff];
+  showToast(`Bot strength set to ${preset.label} (${preset.elo})`);
+}
+
 document.querySelectorAll('[data-diff]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const diff = btn.dataset.diff;
-    state.difficulty = diff;
-    document.querySelectorAll('[data-diff]').forEach(b => b.classList.toggle('active', b === btn));
-    renderPlayerStrips();
-    showToast(`AI set to ${DIFFICULTIES[diff].label} (${DIFFICULTIES[diff].elo})`);
-  });
+  btn.addEventListener('click', () => setDifficulty(btn.dataset.diff));
 });
+
+el.topStrengthSelect.addEventListener('change', (e) => setDifficulty(e.target.value));
+el.bottomStrengthSelect.addEventListener('change', (e) => setDifficulty(e.target.value));
 
 // PGN / FEN Utilities
 el.btnCopyPgn.addEventListener('click', () => {
