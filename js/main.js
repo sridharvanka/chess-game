@@ -1,0 +1,1157 @@
+import {
+  ChessEngine,
+  WHITE,
+  BLACK,
+  QUEEN,
+  ROOK,
+  BISHOP,
+  KNIGHT,
+  STARTING_FEN,
+  oppositeColor,
+  squareToCoords,
+  squareToAlgebraic,
+  moveToUci
+} from './engine.js';
+
+import {
+  DIFFICULTIES,
+  MATE_THRESHOLD,
+  evaluatePosition,
+  searchBestMove,
+  identifyOpening,
+  formatEval
+} from './ai.js';
+
+import {
+  CLASSIFICATIONS,
+  CoachSession,
+  analyzePlayerMove,
+  getHint
+} from './coach.js';
+
+import { getPieceSvg, getPieceLabel } from './pieces.js';
+
+// ============================================================================
+// Subtle Web Audio Synthesizer (Zero External Audio Files)
+// ============================================================================
+class SoundFX {
+  constructor() {
+    this.enabled = true;
+    this.ctx = null;
+  }
+
+  _ensureCtx() {
+    if (!this.enabled) return null;
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      this.ctx = new AudioCtx();
+    }
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  }
+
+  _tone(freq, duration, type = 'triangle', gainVal = 0.08, delay = 0) {
+    const ctx = this._ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(40, freq * 0.65), now + duration);
+
+    gain.gain.setValueAtTime(gainVal, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.01);
+  }
+
+  playMove() {
+    this._tone(210, 0.065, 'triangle', 0.085);
+  }
+
+  playCapture() {
+    this._tone(160, 0.08, 'sawtooth', 0.06);
+    this._tone(290, 0.055, 'triangle', 0.065, 0.018);
+  }
+
+  playCheck() {
+    this._tone(520, 0.11, 'sine', 0.075);
+    this._tone(680, 0.12, 'sine', 0.06, 0.05);
+  }
+
+  playGameOver() {
+    this._tone(392, 0.16, 'triangle', 0.07, 0);
+    this._tone(494, 0.16, 'triangle', 0.07, 0.1);
+    this._tone(587, 0.28, 'triangle', 0.08, 0.2);
+  }
+}
+
+// ============================================================================
+// Application State & Controller
+// ============================================================================
+
+const engine = new ChessEngine();
+const coachSession = new CoachSession();
+const sound = new SoundFX();
+
+const state = {
+  mode: 'w', // 'w' (human White vs AI), 'b' (human Black vs AI), '2p' (local 2-player)
+  difficulty: 'club',
+  flipped: false,
+  autoCoach: true,
+  selectedSquare: -1,
+  legalTargets: [],
+  pendingPromotion: null, // { from, to, color }
+  aiThinking: false,
+  gameGeneration: 0,
+  evalScoreWhite: 0,
+  currentHint: null, // cached hint object for current FEN
+  hintFen: '',
+  hintTier: 0, // 0 = hidden, 1 = concept, 2 = piece, 3 = full arrow
+  bestArrow: null, // { from, to, type: 'best' }
+  showBestArrow: true,
+  lastCoachAnalysis: null,
+  drag: {
+    active: false,
+    started: false,
+    from: -1,
+    pieceCode: '',
+    startX: 0,
+    startY: 0,
+    pointerId: null,
+    overSquare: -1
+  }
+};
+
+// DOM References
+const el = {
+  board: document.getElementById('chessboard'),
+  arrowLayer: document.getElementById('arrow-layer'),
+  dragGhost: document.getElementById('drag-ghost'),
+  evalBar: document.getElementById('eval-bar'),
+  evalFillWhite: document.getElementById('eval-fill-white'),
+  evalScoreTop: document.getElementById('eval-score-top'),
+  evalScoreBottom: document.getElementById('eval-score-bottom'),
+  topStrip: document.getElementById('top-player-strip'),
+  bottomStrip: document.getElementById('bottom-player-strip'),
+  topAvatar: document.getElementById('top-avatar'),
+  bottomAvatar: document.getElementById('bottom-avatar'),
+  topName: document.getElementById('top-player-name'),
+  bottomName: document.getElementById('bottom-player-name'),
+  topBadge: document.getElementById('top-player-badge'),
+  bottomBadge: document.getElementById('bottom-player-badge'),
+  topThinking: document.getElementById('top-thinking'),
+  bottomThinking: document.getElementById('bottom-thinking'),
+  topCaptured: document.getElementById('top-captured'),
+  bottomCaptured: document.getElementById('bottom-captured'),
+  topTurnPill: document.getElementById('top-turn-pill'),
+  bottomTurnPill: document.getElementById('bottom-turn-pill'),
+  openingEco: document.getElementById('opening-eco'),
+  openingName: document.getElementById('opening-name'),
+  autoCoachToggle: document.getElementById('auto-coach-toggle'),
+  coachBadge: document.getElementById('coach-badge'),
+  coachMoveMeta: document.getElementById('coach-move-meta'),
+  coachMessage: document.getElementById('coach-message'),
+  coachSubactions: document.getElementById('coach-subactions'),
+  btnRetryMove: document.getElementById('btn-retry-move'),
+  btnToggleBestArrow: document.getElementById('btn-toggle-best-arrow'),
+  hintCard: document.getElementById('hint-card'),
+  hintTitle: document.getElementById('hint-title'),
+  hintDots: document.getElementById('hint-dots'),
+  hintText: document.getElementById('hint-text'),
+  hintTierPill: document.getElementById('hint-tier-pill'),
+  btnNextHint: document.getElementById('btn-next-hint'),
+  btnClearHint: document.getElementById('btn-clear-hint'),
+  statAccuracy: document.getElementById('stat-accuracy'),
+  statBest: document.getElementById('stat-best'),
+  statGood: document.getElementById('stat-good'),
+  statInaccuracy: document.getElementById('stat-inaccuracy'),
+  statMistake: document.getElementById('stat-mistake'),
+  statBlunder: document.getElementById('stat-blunder'),
+  moveList: document.getElementById('move-list'),
+  btnNewGame: document.getElementById('btn-new-game'),
+  btnHint: document.getElementById('btn-hint'),
+  btnUndo: document.getElementById('btn-undo'),
+  btnRedo: document.getElementById('btn-redo'),
+  btnFlip: document.getElementById('btn-flip'),
+  btnCopyPgn: document.getElementById('btn-copy-pgn'),
+  btnCopyFen: document.getElementById('btn-copy-fen'),
+  btnToggleFen: document.getElementById('btn-toggle-fen'),
+  fenLoader: document.getElementById('fen-loader'),
+  fenInput: document.getElementById('fen-input'),
+  btnLoadFen: document.getElementById('btn-load-fen'),
+  difficultyRow: document.getElementById('difficulty-row'),
+  promoModal: document.getElementById('promotion-modal'),
+  promoOptions: document.getElementById('promotion-options'),
+  gameoverModal: document.getElementById('gameover-modal'),
+  gameoverIcon: document.getElementById('gameover-icon'),
+  gameoverTitle: document.getElementById('gameover-title'),
+  gameoverSubtitle: document.getElementById('gameover-subtitle'),
+  gameoverStats: document.getElementById('gameover-stats'),
+  gameoverNewBtn: document.getElementById('gameover-new-btn'),
+  gameoverDismissBtn: document.getElementById('gameover-dismiss-btn'),
+  soundToggle: document.getElementById('sound-toggle'),
+  soundIcon: document.getElementById('sound-icon'),
+  toast: document.getElementById('toast')
+};
+
+let toastTimer = null;
+function showToast(msg) {
+  el.toast.textContent = msg;
+  el.toast.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.toast.classList.add('hidden');
+  }, 2400);
+}
+
+function isHumanTurn() {
+  if (state.mode === '2p') return true;
+  return engine.turn === state.mode;
+}
+
+function isAiTurn() {
+  return state.mode !== '2p' && engine.turn !== state.mode;
+}
+
+function clearHint() {
+  state.currentHint = null;
+  state.hintFen = '';
+  state.hintTier = 0;
+  el.hintCard.classList.add('hidden');
+  el.hintTierPill.classList.add('hidden');
+}
+
+function clearSelection() {
+  state.selectedSquare = -1;
+  state.legalTargets = [];
+}
+
+// ============================================================================
+// Rendering
+// ============================================================================
+
+function renderAll() {
+  renderBoard();
+  renderArrows();
+  renderPlayerStrips();
+  renderEvalBar();
+  renderOpening();
+  renderMoveList();
+  renderCoachStats();
+  updateButtons();
+}
+
+function renderBoard() {
+  const status = engine.getGameStatus();
+  const checkedKingSq = status.inCheck ? engine.kingSquares[engine.turn] : -1;
+  const lastRecord = engine.history.length > 0 ? engine.history[engine.history.length - 1] : null;
+  const legalToMap = new Map();
+  for (const m of state.legalTargets) {
+    legalToMap.set(m.to, m);
+  }
+  const hintSourceSq = state.hintTier >= 2 && state.currentHint ? state.currentHint.fromSquare : -1;
+
+  const frag = document.createDocumentFragment();
+  const files = 'abcdefgh';
+  const ranks = '87654321';
+
+  for (let dr = 0; dr < 8; dr++) {
+    for (let dc = 0; dc < 8; dc++) {
+      const r = state.flipped ? 7 - dr : dr;
+      const c = state.flipped ? 7 - dc : dc;
+      const sq = (r << 3) | c;
+      const isLight = ((r + c) & 1) === 0;
+
+      const sqEl = document.createElement('div');
+      sqEl.className = `square ${isLight ? 'light' : 'dark'}`;
+      sqEl.dataset.sq = String(sq);
+      sqEl.setAttribute('role', 'gridcell');
+      sqEl.setAttribute('aria-label', squareToAlgebraic(sq));
+
+      if (lastRecord) {
+        if (lastRecord.move.from === sq) sqEl.classList.add('last-from');
+        if (lastRecord.move.to === sq) sqEl.classList.add('last-to');
+      }
+      if (state.selectedSquare === sq) sqEl.classList.add('selected');
+      if (checkedKingSq === sq) sqEl.classList.add('in-check');
+      if (hintSourceSq === sq) sqEl.classList.add('hint-source');
+      if (state.drag.active && state.drag.overSquare === sq) sqEl.classList.add('drag-over');
+
+      // Edge coordinates on left file and bottom rank
+      if (dc === 0) {
+        const rankSpan = document.createElement('span');
+        rankSpan.className = 'coord-rank';
+        rankSpan.textContent = ranks[r];
+        sqEl.appendChild(rankSpan);
+      }
+      if (dr === 7) {
+        const fileSpan = document.createElement('span');
+        fileSpan.className = 'coord-file';
+        fileSpan.textContent = files[c];
+        sqEl.appendChild(fileSpan);
+      }
+
+      const piece = engine.board[sq];
+      if (piece) {
+        const pieceWrap = document.createElement('div');
+        pieceWrap.className = 'piece-wrap';
+        if (state.drag.active && state.drag.from === sq) {
+          pieceWrap.classList.add('dragging-origin');
+        }
+        pieceWrap.setAttribute('aria-label', getPieceLabel(piece));
+        pieceWrap.innerHTML = getPieceSvg(piece);
+        sqEl.appendChild(pieceWrap);
+      }
+
+      const legalMove = legalToMap.get(sq);
+      if (legalMove) {
+        const indicator = document.createElement('span');
+        indicator.className = (piece || legalMove.isEnPassant) ? 'legal-capture-ring' : 'legal-dot';
+        sqEl.appendChild(indicator);
+      }
+
+      frag.appendChild(sqEl);
+    }
+  }
+
+  el.board.innerHTML = '';
+  el.board.appendChild(frag);
+}
+
+function squareCenterSvg(sq) {
+  const { row, col } = squareToCoords(sq);
+  const dr = state.flipped ? 7 - row : row;
+  const dc = state.flipped ? 7 - col : col;
+  return { x: dc * 100 + 50, y: dr * 100 + 50 };
+}
+
+function renderArrows() {
+  el.arrowLayer.innerHTML = '';
+  const arrows = [];
+
+  if (state.bestArrow && state.showBestArrow) {
+    arrows.push(state.bestArrow);
+  }
+  if (state.hintTier >= 3 && state.currentHint && state.currentHint.arrow) {
+    arrows.push(state.currentHint.arrow);
+  }
+
+  for (const arr of arrows) {
+    const start = squareCenterSvg(arr.from);
+    const end = squareCenterSvg(arr.to);
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) continue;
+
+    // Trim ends slightly so arrow sits neatly centered inside squares
+    const ux = dx / len;
+    const uy = dy / len;
+    const x1 = start.x + ux * 16;
+    const y1 = start.y + uy * 16;
+    const x2 = end.x - ux * 24;
+    const y2 = end.y - uy * 24;
+
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line.setAttribute('x1', x1.toFixed(1));
+    line.setAttribute('y1', y1.toFixed(1));
+    line.setAttribute('x2', x2.toFixed(1));
+    line.setAttribute('y2', y2.toFixed(1));
+    line.setAttribute('stroke-width', '14');
+    line.setAttribute('class', `board-arrow-line ${arr.type === 'best' ? 'board-arrow-best' : 'board-arrow-hint'}`);
+    line.setAttribute('marker-end', arr.type === 'best' ? 'url(#arrow-head-best)' : 'url(#arrow-head-hint)');
+    el.arrowLayer.appendChild(line);
+  }
+}
+
+function renderCaptured(container, pieces, materialAdvantage) {
+  container.innerHTML = '';
+  for (const code of pieces) {
+    const span = document.createElement('span');
+    span.className = 'captured-piece';
+    span.innerHTML = getPieceSvg(code);
+    container.appendChild(span);
+  }
+  if (materialAdvantage > 0) {
+    const diffEl = document.createElement('span');
+    diffEl.className = 'material-diff';
+    diffEl.textContent = `+${materialAdvantage}`;
+    container.appendChild(diffEl);
+  }
+}
+
+function renderPlayerStrips() {
+  const bottomColor = state.flipped ? BLACK : WHITE;
+  const topColor = oppositeColor(bottomColor);
+  const diffPreset = DIFFICULTIES[state.difficulty] || DIFFICULTIES.club;
+  const mat = engine.getMaterialSummary();
+  const status = engine.getGameStatus();
+
+  const describeSide = (color) => {
+    const isHuman = state.mode === '2p' || state.mode === color;
+    return {
+      avatar: color === WHITE ? '♔' : '♚',
+      name: state.mode === '2p' ? (color === WHITE ? 'White Player' : 'Black Player') : (isHuman ? 'You' : 'Chess Studio AI'),
+      badge: state.mode === '2p' ? (color === WHITE ? 'White' : 'Black') : (isHuman ? (color === WHITE ? 'White' : 'Black') : `${diffPreset.label} ${diffPreset.elo}`),
+      captured: color === WHITE ? mat.capturedByWhite : mat.capturedByBlack,
+      adv: color === WHITE ? Math.max(0, mat.diff) : Math.max(0, -mat.diff),
+      thinking: !isHuman && state.aiThinking,
+      active: !status.over && engine.turn === color
+    };
+  };
+
+  const top = describeSide(topColor);
+  const bot = describeSide(bottomColor);
+
+  el.topAvatar.textContent = top.avatar;
+  el.topName.textContent = top.name;
+  el.topBadge.textContent = top.badge;
+  el.topThinking.classList.toggle('hidden', !top.thinking);
+  el.topStrip.classList.toggle('active-turn', top.active);
+  el.topTurnPill.textContent = top.active ? (top.thinking ? '' : 'To move') : '';
+  renderCaptured(el.topCaptured, top.captured, top.adv);
+
+  el.bottomAvatar.textContent = bot.avatar;
+  el.bottomName.textContent = bot.name;
+  el.bottomBadge.textContent = bot.badge;
+  el.bottomThinking.classList.toggle('hidden', !bot.thinking);
+  el.bottomStrip.classList.toggle('active-turn', bot.active);
+  el.bottomTurnPill.textContent = bot.active ? (state.mode === '2p' ? 'To move' : (isHumanTurn() ? 'Your turn' : '')) : '';
+  renderCaptured(el.bottomCaptured, bot.captured, bot.adv);
+}
+
+function renderEvalBar() {
+  const scoreW = state.evalScoreWhite;
+  let whitePct = 50;
+
+  if (Math.abs(scoreW) >= MATE_THRESHOLD) {
+    whitePct = scoreW > 0 ? 100 : 0;
+  } else {
+    const clamped = Math.max(-1200, Math.min(1200, scoreW));
+    const winProb = 50 + 50 * (2 / (1 + Math.exp(-0.004 * clamped)) - 1);
+    whitePct = Math.max(4, Math.min(96, winProb));
+  }
+
+  el.evalBar.classList.toggle('flipped', state.flipped);
+  el.evalFillWhite.style.height = `${whitePct.toFixed(1)}%`;
+
+  const text = formatEval(scoreW);
+  const whiteLeading = scoreW >= 0;
+
+  if (!state.flipped) {
+    el.evalScoreBottom.textContent = whiteLeading ? text : '';
+    el.evalScoreTop.textContent = !whiteLeading ? text : '';
+  } else {
+    el.evalScoreTop.textContent = whiteLeading ? text : '';
+    el.evalScoreBottom.textContent = !whiteLeading ? text : '';
+  }
+}
+
+function renderOpening() {
+  if (engine.initialFen !== STARTING_FEN) {
+    el.openingEco.textContent = 'FEN';
+    el.openingName.textContent = 'Custom Position';
+    return;
+  }
+  const op = identifyOpening(engine.getUciHistory());
+  el.openingEco.textContent = op.eco || '—';
+  el.openingName.textContent = op.name;
+}
+
+function renderMoveList() {
+  if (engine.history.length === 0) {
+    el.moveList.innerHTML = '<div class="move-list-empty">No moves yet. Make your first move to begin.</div>';
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  const totalPlies = engine.history.length;
+
+  for (let i = 0; i < totalPlies; i += 2) {
+    const row = document.createElement('div');
+    row.className = 'move-row';
+
+    const num = document.createElement('span');
+    num.className = 'move-num';
+    num.textContent = `${(i >> 1) + 1}.`;
+    row.appendChild(num);
+
+    for (let offset = 0; offset < 2; offset++) {
+      const idx = i + offset;
+      const cell = document.createElement('span');
+      cell.className = 'move-cell';
+      if (idx < totalPlies) {
+        const rec = engine.history[idx];
+        const ply = idx + 1;
+        if (idx === totalPlies - 1) cell.classList.add('latest');
+
+        const analysis = coachSession.getAnalysis(ply);
+        if (analysis) {
+          const dot = document.createElement('span');
+          dot.className = `move-qdot ${analysis.classification}`;
+          dot.title = `${analysis.meta.label}${analysis.cpLoss > 0 ? ` (-${(analysis.cpLoss / 100).toFixed(1)})` : ''}`;
+          cell.appendChild(dot);
+        }
+
+        const sanText = document.createElement('span');
+        sanText.textContent = rec.san;
+        cell.appendChild(sanText);
+      }
+      row.appendChild(cell);
+    }
+
+    frag.appendChild(row);
+  }
+
+  el.moveList.innerHTML = '';
+  el.moveList.appendChild(frag);
+  el.moveList.scrollTop = el.moveList.scrollHeight;
+}
+
+function renderCoachStats() {
+  const filterColor = state.mode === '2p' ? null : state.mode;
+  const stats = coachSession.getStats(filterColor);
+
+  el.statAccuracy.textContent = stats.accuracy !== null ? `${stats.accuracy}%` : '—';
+  el.statBest.textContent = String(stats.counts.best + stats.counts.brilliant);
+  el.statGood.textContent = String(stats.counts.good + stats.counts.book);
+  el.statInaccuracy.textContent = String(stats.counts.inaccuracy);
+  el.statMistake.textContent = String(stats.counts.mistake);
+  el.statBlunder.textContent = String(stats.counts.blunder);
+}
+
+function renderCoachFeedback(analysis) {
+  if (!analysis) {
+    el.coachBadge.className = 'class-badge tone-neutral';
+    el.coachBadge.textContent = 'Ready';
+    el.coachMoveMeta.textContent = engine.history.length === 0 ? 'Make your opening move' : 'Coach standby';
+    el.coachMessage.textContent =
+      'Play a move on the board and I’ll evaluate accuracy, catch hanging pieces or missed tactics, and suggest improvements.';
+    el.coachSubactions.classList.add('hidden');
+    return;
+  }
+
+  const { meta, playedSan, cpLoss, explanation, bestArrow, bestSan } = analysis;
+  el.coachBadge.className = `class-badge tone-${meta.tone}`;
+  el.coachBadge.textContent = `${meta.symbol} ${meta.label}`;
+
+  const cpText = cpLoss > 15 ? ` · -${(cpLoss / 100).toFixed(1)}` : '';
+  el.coachMoveMeta.textContent = `${playedSan}${cpText}`;
+  el.coachMessage.textContent = explanation;
+
+  if (bestArrow) {
+    el.coachSubactions.classList.remove('hidden');
+    el.btnToggleBestArrow.textContent = state.showBestArrow
+      ? `Hide ${bestSan} arrow`
+      : `Show ${bestSan} arrow`;
+  } else {
+    el.coachSubactions.classList.add('hidden');
+  }
+}
+
+function updateButtons() {
+  const status = engine.getGameStatus();
+  el.btnUndo.disabled = engine.history.length === 0 || state.aiThinking;
+  el.btnRedo.disabled = engine.redoStack.length === 0 || state.aiThinking;
+  el.btnHint.disabled = status.over || state.aiThinking || !isHumanTurn();
+  el.difficultyRow.classList.toggle('hidden', state.mode === '2p');
+}
+
+// ============================================================================
+// Game Flow: Human Move, Coaching, AI Reply, Game Over
+// ============================================================================
+
+function attemptHumanMove(from, to) {
+  if (state.aiThinking || !isHumanTurn() || engine.getGameStatus().over) return false;
+
+  const matching = engine.generateLegalMoves().filter(m => m.from === from && m.to === to);
+  if (matching.length === 0) return false;
+
+  // Check if pawn promotion choice is required
+  if (matching.length > 1 && matching.some(m => m.promotion)) {
+    openPromotionModal(from, to, engine.turn);
+    return true;
+  }
+
+  executeHumanMove(matching[0]);
+  return true;
+}
+
+function executeHumanMove(move) {
+  const engineBefore = engine.clone();
+  const record = engine.makeMove(move);
+  if (!record) return;
+
+  clearSelection();
+  clearHint();
+  state.bestArrow = null;
+  state.showBestArrow = true;
+
+  // Play tactile sound
+  const status = engine.getGameStatus();
+  if (status.over) sound.playGameOver();
+  else if (status.inCheck) sound.playCheck();
+  else if (record.move.captured) sound.playCapture();
+  else sound.playMove();
+
+  // Instant static eval update before deep coach/AI eval arrives
+  state.evalScoreWhite = evaluatePosition(engine);
+  renderAll();
+
+  const gen = state.gameGeneration;
+  const ply = engine.history.length;
+
+  // Run Coach analysis if enabled (short setTimeout lets board paint instantaneously first)
+  if (state.autoCoach) {
+    setTimeout(() => {
+      if (gen !== state.gameGeneration) return;
+      const analysis = analyzePlayerMove(engineBefore, record.move, { depth: 3, timeLimitMs: 220 });
+      if (analysis) {
+        coachSession.recordAnalysis(ply, analysis);
+        state.lastCoachAnalysis = analysis;
+        state.evalScoreWhite = analysis.scoreWhite;
+        if (analysis.bestArrow) {
+          state.bestArrow = analysis.bestArrow;
+        }
+        renderCoachFeedback(analysis);
+        renderEvalBar();
+        renderCoachStats();
+        renderMoveList();
+        renderArrows();
+      }
+
+      if (status.over) {
+        showGameOverModal(status);
+      } else if (isAiTurn()) {
+        triggerAiMove(gen);
+      }
+    }, 24);
+  } else {
+    if (status.over) {
+      showGameOverModal(status);
+    } else if (isAiTurn()) {
+      triggerAiMove(gen);
+    }
+  }
+}
+
+function triggerAiMove(gen) {
+  if (gen !== state.gameGeneration || engine.getGameStatus().over || !isAiTurn()) return;
+
+  state.aiThinking = true;
+  renderPlayerStrips();
+  updateButtons();
+
+  setTimeout(() => {
+    if (gen !== state.gameGeneration) return;
+
+    const result = searchBestMove(engine, { difficulty: state.difficulty });
+    state.aiThinking = false;
+
+    if (!result || !result.move) {
+      renderAll();
+      return;
+    }
+
+    const record = engine.makeMove(result.move);
+    if (!record) {
+      renderAll();
+      return;
+    }
+
+    state.evalScoreWhite = result.scoreWhite;
+    const status = engine.getGameStatus();
+
+    if (status.over) sound.playGameOver();
+    else if (status.inCheck) sound.playCheck();
+    else if (record.move.captured) sound.playCapture();
+    else sound.playMove();
+
+    renderAll();
+
+    if (status.over) {
+      showGameOverModal(status);
+    }
+  }, 55);
+}
+
+// ============================================================================
+// Promotion & Game Over Modals
+// ============================================================================
+
+function openPromotionModal(from, to, color) {
+  state.pendingPromotion = { from, to, color };
+  el.promoOptions.innerHTML = '';
+
+  for (const type of [QUEEN, ROOK, BISHOP, KNIGHT]) {
+    const code = color + type.toUpperCase();
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'promo-choice';
+    btn.title = getPieceLabel(code);
+    btn.innerHTML = getPieceSvg(code);
+    btn.addEventListener('click', () => {
+      const pending = state.pendingPromotion;
+      closePromotionModal();
+      if (pending) {
+        const move = engine.findLegalMove({ from: pending.from, to: pending.to, promotion: type });
+        if (move) executeHumanMove(move);
+      }
+    });
+    el.promoOptions.appendChild(btn);
+  }
+
+  el.promoModal.classList.remove('hidden');
+}
+
+function closePromotionModal() {
+  state.pendingPromotion = null;
+  el.promoModal.classList.add('hidden');
+}
+
+function showGameOverModal(status) {
+  let icon = '½';
+  let title = 'Draw';
+  let subtitle = 'Game ended in a draw';
+
+  if (status.reason === 'checkmate') {
+    icon = status.winner === WHITE ? '♔' : '♚';
+    title = 'Checkmate';
+    subtitle = status.winner === WHITE ? 'White wins the game' : 'Black wins the game';
+  } else if (status.reason === 'stalemate') {
+    title = 'Stalemate';
+    subtitle = 'No legal moves available — draw';
+  } else if (status.reason === 'threefold') {
+    title = 'Draw by Repetition';
+    subtitle = 'Position repeated three times';
+  } else if (status.reason === 'fifty-move') {
+    title = '50-Move Draw';
+    subtitle = '50 moves without capture or pawn push';
+  } else if (status.reason === 'insufficient-material') {
+    title = 'Insufficient Material';
+    subtitle = 'Neither side can force checkmate';
+  }
+
+  const filterColor = state.mode === '2p' ? null : state.mode;
+  const stats = coachSession.getStats(filterColor);
+
+  el.gameoverIcon.textContent = icon;
+  el.gameoverTitle.textContent = title;
+  el.gameoverSubtitle.textContent = subtitle;
+  el.gameoverStats.innerHTML = `
+    <span>Moves: <strong>${engine.history.length}</strong></span>
+    <span>Accuracy: <strong>${stats.accuracy !== null ? stats.accuracy + '%' : '—'}</strong></span>
+  `;
+
+  el.gameoverModal.classList.remove('hidden');
+}
+
+// ============================================================================
+// Tiered Coach Hint UI
+// ============================================================================
+
+function requestHint() {
+  if (state.aiThinking || !isHumanTurn() || engine.getGameStatus().over) return;
+
+  const currentFen = engine.toFen();
+  if (state.hintFen !== currentFen || !state.currentHint) {
+    state.currentHint = getHint(engine, { depth: 3, timeLimitMs: 280 });
+    state.hintFen = currentFen;
+    state.hintTier = 1;
+  } else {
+    state.hintTier = Math.min(3, state.hintTier + 1);
+  }
+
+  if (!state.currentHint) return;
+  renderHintDrawer();
+  renderBoard();
+  renderArrows();
+}
+
+function renderHintDrawer() {
+  const hint = state.currentHint;
+  if (!hint || state.hintTier === 0) {
+    el.hintCard.classList.add('hidden');
+    el.hintTierPill.classList.add('hidden');
+    return;
+  }
+
+  el.hintCard.classList.remove('hidden');
+  el.hintTierPill.classList.remove('hidden');
+  el.hintTierPill.textContent = `${state.hintTier}/3`;
+
+  const dots = el.hintDots.querySelectorAll('.hdot');
+  dots.forEach((dot, i) => dot.classList.toggle('active', i < state.hintTier));
+
+  if (state.hintTier === 1) {
+    el.hintTitle.textContent = 'Coach Hint · Strategy';
+    el.hintText.textContent = hint.concept;
+    el.btnNextHint.textContent = 'Reveal piece →';
+    el.btnNextHint.classList.remove('hidden');
+  } else if (state.hintTier === 2) {
+    el.hintTitle.textContent = 'Coach Hint · Piece';
+    el.hintText.textContent = `${hint.pieceHint} ${hint.concept}`;
+    el.btnNextHint.textContent = 'Show best move →';
+    el.btnNextHint.classList.remove('hidden');
+  } else {
+    el.hintTitle.textContent = `Coach Hint · Best Move (${hint.bestSan})`;
+    el.hintText.textContent = hint.explanation;
+    el.btnNextHint.classList.add('hidden');
+  }
+}
+
+// ============================================================================
+// Pointer Drag-and-Drop + Click-to-Move Input Handling
+// ============================================================================
+
+function getSquareFromPoint(clientX, clientY) {
+  const target = document.elementFromPoint(clientX, clientY);
+  const sqEl = target?.closest?.('.square');
+  if (!sqEl) return -1;
+  return parseInt(sqEl.dataset.sq, 10);
+}
+
+el.board.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 && e.pointerType === 'mouse') return;
+  if (state.aiThinking || !isHumanTurn() || engine.getGameStatus().over) return;
+
+  const sqEl = e.target.closest('.square');
+  if (!sqEl) return;
+  const sq = parseInt(sqEl.dataset.sq, 10);
+  const piece = engine.board[sq];
+
+  // If clicking a legal target for the currently selected square, execute immediately
+  if (state.selectedSquare !== -1 && state.legalTargets.some(m => m.to === sq)) {
+    attemptHumanMove(state.selectedSquare, sq);
+    return;
+  }
+
+  // Start potential drag if square contains active player's piece
+  if (piece && piece.color === engine.turn) {
+    const wasAlreadySelected = state.selectedSquare === sq;
+    state.selectedSquare = sq;
+    state.legalTargets = engine.getLegalMovesForSquare(sq);
+    state.bestArrow = null; // clear old best-move review arrow once player starts next move
+
+    state.drag = {
+      active: false,
+      started: true,
+      from: sq,
+      pieceCode: piece.code,
+      startX: e.clientX,
+      startY: e.clientY,
+      pointerId: e.pointerId,
+      overSquare: sq,
+      wasAlreadySelected
+    };
+
+    try {
+      el.board.setPointerCapture(e.pointerId);
+    } catch (_) {}
+
+    renderBoard();
+    renderArrows();
+  } else {
+    clearSelection();
+    renderBoard();
+  }
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (!state.drag.started || e.pointerId !== state.drag.pointerId) return;
+
+  const dx = e.clientX - state.drag.startX;
+  const dy = e.clientY - state.drag.startY;
+
+  if (!state.drag.active && Math.hypot(dx, dy) > 5) {
+    state.drag.active = true;
+    el.dragGhost.innerHTML = getPieceSvg(state.drag.pieceCode);
+    el.dragGhost.classList.remove('hidden');
+    renderBoard();
+  }
+
+  if (state.drag.active) {
+    el.dragGhost.style.left = `${e.clientX}px`;
+    el.dragGhost.style.top = `${e.clientY}px`;
+
+    const overSq = getSquareFromPoint(e.clientX, e.clientY);
+    if (overSq !== state.drag.overSquare) {
+      state.drag.overSquare = overSq;
+      renderBoard();
+    }
+  }
+});
+
+function finishPointerDrag(e) {
+  if (!state.drag.started || e.pointerId !== state.drag.pointerId) return;
+
+  const { active, from, wasAlreadySelected } = state.drag;
+  state.drag.started = false;
+  state.drag.active = false;
+  state.drag.overSquare = -1;
+  el.dragGhost.classList.add('hidden');
+
+  if (active) {
+    const dropSq = getSquareFromPoint(e.clientX, e.clientY);
+    if (dropSq !== -1 && dropSq !== from) {
+      const moved = attemptHumanMove(from, dropSq);
+      if (!moved) {
+        renderBoard();
+      }
+      return;
+    }
+    renderBoard();
+  } else if (wasAlreadySelected) {
+    // Clicking the already-selected piece a second time without dragging deselects it
+    clearSelection();
+    renderBoard();
+  }
+}
+
+window.addEventListener('pointerup', finishPointerDrag);
+window.addEventListener('pointercancel', finishPointerDrag);
+
+// ============================================================================
+// Control Actions: New Game, Undo, Redo, Flip, Mode, Difficulty, Theme, Export
+// ============================================================================
+
+function startNewGame({ customFen = null } = {}) {
+  state.gameGeneration++;
+  state.aiThinking = false;
+  clearSelection();
+  clearHint();
+  closePromotionModal();
+  el.gameoverModal.classList.add('hidden');
+
+  if (customFen) {
+    engine.loadFen(customFen);
+  } else {
+    engine.reset();
+  }
+
+  coachSession.reset();
+  state.bestArrow = null;
+  state.showBestArrow = true;
+  state.lastCoachAnalysis = null;
+  state.evalScoreWhite = evaluatePosition(engine);
+
+  if (state.mode === 'b') state.flipped = true;
+  else if (state.mode === 'w') state.flipped = false;
+
+  renderCoachFeedback(null);
+  renderAll();
+
+  if (isAiTurn() && !engine.getGameStatus().over) {
+    triggerAiMove(state.gameGeneration);
+  }
+}
+
+function undoMove() {
+  if (state.aiThinking || engine.history.length === 0) return;
+  state.gameGeneration++;
+  el.gameoverModal.classList.add('hidden');
+  clearSelection();
+  clearHint();
+  state.bestArrow = null;
+
+  // Against AI, undo back to the human player's turn (usually 2 plies, or 1 if AI hasn't moved yet)
+  if (state.mode !== '2p') {
+    engine.undo();
+    if (engine.history.length > 0 && engine.turn !== state.mode) {
+      engine.undo();
+    }
+  } else {
+    engine.undo();
+  }
+
+  coachSession.truncateToPly(engine.history.length);
+  const lastAnalysis = coachSession.getAnalysis(engine.history.length);
+  state.lastCoachAnalysis = lastAnalysis;
+  state.evalScoreWhite = lastAnalysis ? lastAnalysis.scoreWhite : evaluatePosition(engine);
+  renderCoachFeedback(lastAnalysis);
+  renderAll();
+
+  // If playing Black and undid all moves back to move 0, let AI open again
+  if (isAiTurn() && engine.history.length === 0) {
+    triggerAiMove(state.gameGeneration);
+  }
+}
+
+function redoMove() {
+  if (state.aiThinking || engine.redoStack.length === 0) return;
+  clearSelection();
+  clearHint();
+  state.bestArrow = null;
+
+  engine.redo();
+  if (state.mode !== '2p' && engine.redoStack.length > 0 && engine.turn !== state.mode) {
+    engine.redo();
+  }
+
+  state.evalScoreWhite = evaluatePosition(engine);
+  renderAll();
+}
+
+async function copyToClipboard(text, label) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    showToast(`${label} copied to clipboard`);
+  } catch (_) {
+    showToast(`Could not copy ${label}`);
+  }
+}
+
+// ============================================================================
+// Wire Up Event Listeners
+// ============================================================================
+
+el.btnNewGame.addEventListener('click', () => startNewGame());
+el.gameoverNewBtn.addEventListener('click', () => startNewGame());
+el.gameoverDismissBtn.addEventListener('click', () => el.gameoverModal.classList.add('hidden'));
+el.promoModal.addEventListener('click', (e) => {
+  if (e.target === el.promoModal) closePromotionModal();
+});
+
+el.btnUndo.addEventListener('click', undoMove);
+el.btnRedo.addEventListener('click', redoMove);
+el.btnRetryMove.addEventListener('click', undoMove);
+
+el.btnFlip.addEventListener('click', () => {
+  state.flipped = !state.flipped;
+  renderBoard();
+  renderArrows();
+  renderPlayerStrips();
+  renderEvalBar();
+});
+
+el.btnHint.addEventListener('click', requestHint);
+el.btnNextHint.addEventListener('click', requestHint);
+el.btnClearHint.addEventListener('click', () => {
+  clearHint();
+  renderBoard();
+  renderArrows();
+});
+
+el.btnToggleBestArrow.addEventListener('click', () => {
+  state.showBestArrow = !state.showBestArrow;
+  if (state.lastCoachAnalysis) renderCoachFeedback(state.lastCoachAnalysis);
+  renderArrows();
+});
+
+el.autoCoachToggle.addEventListener('change', (e) => {
+  state.autoCoach = e.target.checked;
+  showToast(state.autoCoach ? 'Auto-Coach enabled' : 'Auto-Coach paused');
+});
+
+el.soundToggle.addEventListener('click', () => {
+  sound.enabled = !sound.enabled;
+  el.soundIcon.textContent = sound.enabled ? '🔊' : '🔇';
+  el.soundToggle.setAttribute('aria-pressed', String(sound.enabled));
+  el.soundToggle.classList.toggle('active', sound.enabled);
+});
+
+// Board Theme Switcher
+document.querySelectorAll('[data-theme-btn]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const theme = btn.dataset.themeBtn;
+    document.documentElement.setAttribute('data-theme', theme);
+    document.querySelectorAll('[data-theme-btn]').forEach(b => b.classList.toggle('active', b === btn));
+  });
+});
+
+// Side / Mode Selector
+document.querySelectorAll('[data-side]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const side = btn.dataset.side;
+    if (side === state.mode) return;
+    state.mode = side;
+    document.querySelectorAll('[data-side]').forEach(b => b.classList.toggle('active', b === btn));
+    startNewGame();
+  });
+});
+
+// Difficulty Selector
+document.querySelectorAll('[data-diff]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const diff = btn.dataset.diff;
+    state.difficulty = diff;
+    document.querySelectorAll('[data-diff]').forEach(b => b.classList.toggle('active', b === btn));
+    renderPlayerStrips();
+    showToast(`AI set to ${DIFFICULTIES[diff].label} (${DIFFICULTIES[diff].elo})`);
+  });
+});
+
+// PGN / FEN Utilities
+el.btnCopyPgn.addEventListener('click', () => {
+  const diffLabel = DIFFICULTIES[state.difficulty]?.label || 'Club';
+  const whiteName = state.mode === 'w' ? 'Player' : state.mode === '2p' ? 'White' : `Chess Studio AI (${diffLabel})`;
+  const blackName = state.mode === 'b' ? 'Player' : state.mode === '2p' ? 'Black' : `Chess Studio AI (${diffLabel})`;
+  copyToClipboard(engine.toPgn({ White: whiteName, Black: blackName }), 'PGN');
+});
+
+el.btnCopyFen.addEventListener('click', () => {
+  copyToClipboard(engine.toFen(), 'FEN');
+});
+
+el.btnToggleFen.addEventListener('click', () => {
+  el.fenLoader.classList.toggle('hidden');
+  if (!el.fenLoader.classList.contains('hidden')) {
+    el.fenInput.value = engine.toFen();
+    el.fenInput.focus();
+    el.fenInput.select();
+  }
+});
+
+el.btnLoadFen.addEventListener('click', () => {
+  const fen = el.fenInput.value.trim();
+  if (!fen) return;
+  try {
+    startNewGame({ customFen: fen });
+    el.fenLoader.classList.add('hidden');
+    showToast('Custom FEN loaded');
+  } catch (err) {
+    showToast(err.message || 'Invalid FEN string');
+  }
+});
+
+el.fenInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') el.btnLoadFen.click();
+});
+
+// Keyboard shortcuts (Ctrl/Cmd+Z undo, H for hint, F to flip)
+window.addEventListener('keydown', (e) => {
+  if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA')) {
+    return;
+  }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    undoMove();
+  } else if (e.key.toLowerCase() === 'h' && !e.metaKey && !e.ctrlKey) {
+    requestHint();
+  } else if (e.key.toLowerCase() === 'f' && !e.metaKey && !e.ctrlKey) {
+    el.btnFlip.click();
+  }
+});
+
+// Initial Boot
+renderCoachFeedback(null);
+renderAll();
