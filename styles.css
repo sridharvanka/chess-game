@@ -1573,3 +1573,324 @@ button:disabled {
     font-size: 10px;
   }
 }
+
+/* ============================================================================
+   Shared Topbar Navigation & WCC 2026 Spotlight Section on index.html
+   ============================================================================ */
+
+.studio-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+}
+
+.studio-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-decoration: none;
+  transition: color 0.15s ease, background 0.15s ease;
+  white-space: nowrap;
+}
+
+.studio-nav-link:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.studio-nav-link.active {
+  color: #0b0e14;
+  background: var(--amber);
+}
+
+.wcc-spotlight {
+  margin-top: 8px;
+  padding: 22px 24px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.08) 0%, var(--surface) 48%, var(--surface-elevated) 100%);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.wcc-spotlight-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(270px, 0.85fr);
+  gap: 20px;
+  align-items: center;
+}
+
+.wcc-spotlight-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wcc-spotlight-eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.wcc-badge-gold {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--amber);
+  background: var(--amber-soft);
+  border: 1px solid rgba(245, 158, 11, 0.34);
+}
+
+.wcc-spotlight-dates {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.wcc-spotlight-title {
+  margin: 0;
+  font-size: 21px;
+  line-height: 1.22;
+  letter-spacing: -0.02em;
+  font-weight: 800;
+}
+
+.wcc-spotlight-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.wcc-spotlight-desc strong {
+  color: var(--text);
+}
+
+.wcc-spotlight-scorecard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 15px 16px;
+  border-radius: var(--radius-md);
+  background: rgba(12, 15, 20, 0.55);
+  border: 1px solid var(--border);
+}
+
+.wcc-mini-score {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wcc-mini-player {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.wcc-mini-right {
+  text-align: right;
+}
+
+.wcc-mini-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.wcc-mini-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.wcc-mini-digits {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.wcc-mini-digits .win {
+  color: var(--amber);
+}
+
+.wcc-mini-digits .sep {
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+.wcc-spotlight-cta {
+  width: 100%;
+  justify-content: center;
+  text-decoration: none;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+
+.wcc-strip-grid {
+  display: grid;
+  grid-template-columns: repeat(13, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.wcc-strip-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 7px 4px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  text-decoration: none;
+  transition: transform 0.12s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.wcc-strip-cell:hover {
+  transform: translateY(-1px);
+  border-color: var(--amber);
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.wcc-strip-cell .g-num {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.wcc-strip-cell .g-res {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.wcc-strip-cell.is-sindarov {
+  border-color: rgba(245, 158, 11, 0.36);
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.wcc-strip-cell.is-sindarov .g-res {
+  color: var(--amber);
+  font-weight: 700;
+}
+
+.wcc-strip-cell.is-gukesh {
+  border-color: rgba(34, 211, 238, 0.36);
+  background: rgba(34, 211, 238, 0.1);
+}
+
+.wcc-strip-cell.is-gukesh .g-res {
+  color: var(--cyan);
+  font-weight: 700;
+}
+
+.wcc-strip-cell.is-clinch {
+  border-color: rgba(16, 185, 129, 0.38);
+  background: rgba(16, 185, 129, 0.1);
+}
+
+.wcc-strip-cell.is-clinch .g-res {
+  color: var(--emerald);
+  font-weight: 700;
+}
+
+.wcc-highlights-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.wcc-hl-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px 13px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border);
+  text-decoration: none;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.wcc-hl-card:hover {
+  border-color: rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.06);
+}
+
+.wcc-hl-tag {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--amber);
+}
+
+.wcc-hl-text {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.wcc-hl-text code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.07);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+@media (max-width: 980px) {
+  .wcc-spotlight-top {
+    grid-template-columns: 1fr;
+  }
+
+  .wcc-strip-grid {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+
+  .wcc-highlights-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .studio-nav {
+    margin-left: 0;
+  }
+
+  .wcc-spotlight {
+    padding: 16px;
+  }
+
+  .wcc-strip-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .wcc-highlights-row {
+    grid-template-columns: 1fr;
+  }
+}

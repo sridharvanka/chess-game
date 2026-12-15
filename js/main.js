@@ -1158,6 +1158,11 @@ document.querySelectorAll('[data-theme-btn]').forEach((btn) => {
     const theme = btn.dataset.themeBtn;
     document.documentElement.setAttribute('data-theme', theme);
     document.querySelectorAll('[data-theme-btn]').forEach(b => b.classList.toggle('active', b === btn));
+    try {
+      localStorage.setItem('chess-studio-theme', theme);
+    } catch {
+      // ignore storage errors
+    }
   });
 });
 
@@ -1240,6 +1245,34 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// Initial Boot
-renderCoachFeedback(null);
-renderAll();
+// Initial Boot — restore persisted theme and optional ?fen= deep-link
+try {
+  const savedTheme = localStorage.getItem('chess-studio-theme');
+  if (savedTheme && ['walnut', 'emerald', 'tournament'].includes(savedTheme)) {
+    document.documentElement.setAttribute('data-theme', savedTheme);
+    document.querySelectorAll('[data-theme-btn]').forEach(b => {
+      b.classList.toggle('active', b.dataset.themeBtn === savedTheme);
+    });
+  }
+} catch {
+  // ignore storage errors
+}
+
+const urlParams = new URLSearchParams(window.location.search);
+const initialFen = urlParams.get('fen');
+if (initialFen) {
+  try {
+    state.mode = '2p';
+    document.querySelectorAll('[data-side]').forEach(b => {
+      b.classList.toggle('active', b.dataset.side === '2p');
+    });
+    startNewGame({ customFen: initialFen });
+    showToast('Loaded position for interactive analysis (2-Player)');
+  } catch {
+    renderCoachFeedback(null);
+    renderAll();
+  }
+} else {
+  renderCoachFeedback(null);
+  renderAll();
+}

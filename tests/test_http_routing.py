@@ -157,13 +157,21 @@ def run_suite():
             ("/", "text/html"),
             ("/chess", "text/html"),
             ("/chess/", "text/html"),
+            ("/world-championship", "text/html"),
+            ("/world-championship/", "text/html"),
+            ("/chess/world-championship", "text/html"),
+            ("/chess/world-championship/", "text/html"),
             ("/chess/styles.css", "text/css"),
+            ("/chess/wcc.css", "text/css"),
             ("/chess/js/main.js", "javascript"),
             ("/chess/js/engine.js", "javascript"),
             ("/chess/js/ai.js", "javascript"),
             ("/chess/js/coach.js", "javascript"),
             ("/chess/js/pieces.js", "javascript"),
+            ("/chess/js/wcc.js", "javascript"),
+            ("/chess/js/wcc-data.js", "javascript"),
             ("/styles.css", "text/css"),
+            ("/wcc.css", "text/css"),
             ("/js/main.js", "javascript"),
         ]
 
@@ -210,6 +218,30 @@ def run_suite():
                     )
 
         run_test(f"All local <link>/<script> assets ({', '.join(local_assets)}) resolve 200 under /, /chess, /chess/", test_index_assets)
+
+        wcc_html_path = os.path.join(ROOT_DIR, "world-championship.html")
+        with open(wcc_html_path, "r", encoding="utf-8") as f:
+            wcc_html = f.read()
+
+        wcc_parser = HtmlAuditParser()
+        wcc_parser.feed(wcc_html)
+        wcc_local_assets = [
+            u for u in (wcc_parser.links + wcc_parser.scripts)
+            if not u.startswith(("data:", "http://", "https://", "//"))
+        ]
+
+        def test_wcc_assets():
+            assert len(wcc_local_assets) >= 3, f"Expected >=3 local assets in world-championship.html, found {wcc_local_assets}"
+            for base in ["/world-championship", "/chess/world-championship", "/chess/world-championship/"]:
+                for asset in wcc_local_assets:
+                    resolved = urllib.parse.urljoin(f"http://127.0.0.1:{port}{base}", asset)
+                    req_path = urllib.parse.urlsplit(resolved).path
+                    status, _, body = fetch(req_path)
+                    assert status == 200 and len(body) > 0, (
+                        f"WCC asset '{asset}' resolved from '{base}' -> '{req_path}' failed (HTTP {status})"
+                    )
+
+        run_test(f"All local assets in world-championship.html ({', '.join(wcc_local_assets)}) resolve 200", test_wcc_assets)
 
         print("\n=== 3. ES Module Syntax & Relative Import Integrity ===")
 
@@ -290,17 +322,54 @@ for (const c of codes) {
 
         run_test("Every DOM ID and static data-* selector in js/main.js exists in index.html", test_dom_id_integrity)
 
-        def test_css_balanced():
-            css_path = os.path.join(ROOT_DIR, "styles.css")
-            with open(css_path, "r", encoding="utf-8") as f:
-                css = f.read()
-            # Strip comments before checking braces
-            stripped = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
-            opens = stripped.count("{")
-            closes = stripped.count("}")
-            assert opens > 50 and opens == closes, f"Unbalanced braces in styles.css: {{={opens}, }}={closes}"
+        def test_wcc_dom_and_games():
+            wcc_js_path = os.path.join(js_dir, "wcc.js")
+            with open(wcc_js_path, "r", encoding="utf-8") as f:
+                wcc_js = f.read()
+            referenced_ids = set(re.findall(r"""getElementById\(\s*['"]([^'"]+)['"]\s*\)""", wcc_js))
+            assert len(referenced_ids) >= 20, f"Expected >=20 DOM ID references in wcc.js, found {len(referenced_ids)}"
+            missing = sorted(referenced_ids - wcc_parser.ids)
+            assert not missing, f"Broken DOM ID references in js/wcc.js not found in world-championship.html: {missing}"
 
-        run_test("styles.css has valid balanced braces", test_css_balanced)
+            verify_code = """
+import { ChessEngine } from './js/engine.js';
+import { WCC_MATCH, WCC_GAMES } from './js/wcc-data.js';
+if (WCC_GAMES.length !== 13) throw new Error('Expected 13 games, got ' + WCC_GAMES.length);
+if (WCC_MATCH.finalScore.sindarov !== 7.5 || WCC_MATCH.finalScore.gukesh !== 5.5) {
+  throw new Error('Unexpected final score');
+}
+let plies = 0;
+for (const g of WCC_GAMES) {
+  const eng = new ChessEngine();
+  for (let i = 0; i < g.moves.length; i++) {
+    const rec = eng.makeMove(g.moves[i][0]);
+    if (!rec) throw new Error(`Illegal move in Game ${g.round} ply ${i + 1}: ${g.moves[i][0]}`);
+    plies++;
+  }
+}
+if (plies < 1000) throw new Error('Too few plies: ' + plies);
+"""
+            proc = subprocess.run(
+                [JSC_BIN, "-m", "-e", verify_code],
+                cwd=ROOT_DIR,
+                capture_output=True,
+                text=True,
+            )
+            assert proc.returncode == 0, f"WCC games replay check failed: {proc.stderr or proc.stdout}"
+
+        run_test("Every DOM ID in js/wcc.js exists in world-championship.html & all 13 WCC games replay cleanly", test_wcc_dom_and_games)
+
+        def test_css_balanced():
+            for css_name in ("styles.css", "wcc.css"):
+                css_path = os.path.join(ROOT_DIR, css_name)
+                with open(css_path, "r", encoding="utf-8") as f:
+                    css = f.read()
+                stripped = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+                opens = stripped.count("{")
+                closes = stripped.count("}")
+                assert opens > 20 and opens == closes, f"Unbalanced braces in {css_name}: {{={opens}, }}={closes}"
+
+        run_test("styles.css and wcc.css have valid balanced braces", test_css_balanced)
 
         print("\n=== 5. vercel.json Validation ===")
 

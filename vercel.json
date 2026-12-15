@@ -3,6 +3,9 @@
   "rewrites": [
     { "source": "/chess", "destination": "/" },
     { "source": "/chess/", "destination": "/" },
+    { "source": "/chess/world-championship", "destination": "/world-championship.html" },
+    { "source": "/chess/world-championship/", "destination": "/world-championship.html" },
+    { "source": "/world-championship/", "destination": "/world-championship.html" },
     { "source": "/chess/:path*", "destination": "/:path*" }
   ],
   "headers": [

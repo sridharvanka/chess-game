@@ -33,6 +33,13 @@ class ChessSubpathHandler(http.server.SimpleHTTPRequestHandler):
         path = parsed.path
         if path in ("/chess", "/chess/", "/"):
             rewritten = "/index.html"
+        elif path in (
+            "/world-championship",
+            "/world-championship/",
+            "/chess/world-championship",
+            "/chess/world-championship/",
+        ):
+            rewritten = "/world-championship.html"
         elif path.startswith("/chess/"):
             rewritten = "/" + path[len("/chess/"):]
         else:

@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0e1116">
   <title>Chess Studio — Play &amp; Interactive Coach</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2311151c'/%3E%3Cpath d='M32 14c-4.2 0-7.5 3.3-7.5 7.5 0 2.1.8 4 2.2 5.4-4 1.8-6.7 5.7-6.7 10.4 0 2.5.9 4.9 2.4 6.7-2.6 1.5-4.4 4.1-4.9 7h29c-.5-2.9-2.3-5.5-4.9-7 1.5-1.8 2.4-4.2 2.4-6.7 0-4.7-2.7-8.6-6.7-10.4 1.4-1.4 2.2-3.3 2.2-5.4 0-4.2-3.3-7.5-7.5-7.5z' fill='%23f59e0b'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/chess/styles.css?v=2">
+  <link rel="stylesheet" href="/chess/styles.css?v=3">
 </head>
 <body>
   <div class="app-shell">
@@ -24,6 +24,10 @@
           <h1>Chess Studio</h1>
           <span class="brand-pill">Coach</span>
         </div>
+        <nav class="studio-nav" aria-label="Chess Studio sections">
+          <a class="studio-nav-link active" href="/chess" aria-current="page">Play &amp; Coach</a>
+          <a class="studio-nav-link" href="/chess/world-championship">WCC 2026</a>
+        </nav>
       </div>
 
       <div class="topbar-right">
@@ -330,6 +334,80 @@
         </section>
       </aside>
     </main>
+
+    <!-- Featured Match Analysis Section: 2026 FIDE World Chess Championship -->
+    <section class="wcc-spotlight" aria-label="2026 World Chess Championship Analysis">
+      <div class="wcc-spotlight-top">
+        <div class="wcc-spotlight-copy">
+          <div class="wcc-spotlight-eyebrow">
+            <span class="wcc-badge-gold">Match Analysis · Geneva 2026</span>
+            <span class="wcc-spotlight-dates">Nov 24 – Dec 10, 2026 · 13 Classical Games</span>
+          </div>
+          <h2 class="wcc-spotlight-title">Sindarov vs. Gukesh — 2026 World Chess Championship</h2>
+          <p class="wcc-spotlight-desc">
+            21-year-old <strong>Javokhir Sindarov</strong> defeated defending champion <strong>Gukesh Dommaraju</strong> <strong>7.5 – 5.5</strong> to become the 19th undisputed World Chess Champion. Dive into the final score, game-by-game results, Stockfish evaluation timelines, and interactive move-by-move analysis of all 13 games.
+          </p>
+        </div>
+
+        <div class="wcc-spotlight-scorecard">
+          <div class="wcc-mini-score">
+            <div class="wcc-mini-player">
+              <span class="wcc-mini-name">Sindarov</span>
+              <span class="wcc-mini-meta">UZB · 2782</span>
+            </div>
+            <div class="wcc-mini-digits">
+              <span class="win">7.5</span>
+              <span class="sep">–</span>
+              <span>5.5</span>
+            </div>
+            <div class="wcc-mini-player wcc-mini-right">
+              <span class="wcc-mini-name">Gukesh</span>
+              <span class="wcc-mini-meta">IND · 2710</span>
+            </div>
+          </div>
+          <a class="btn btn-primary wcc-spotlight-cta" href="/chess/world-championship">
+            <span>Explore Full Match Analysis &amp; Replay →</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- Compact 13-Game Result Strip -->
+      <div class="wcc-strip-grid" aria-label="Game-by-game quick jump">
+        <a class="wcc-strip-cell" href="/chess/world-championship#game-1" title="Game 1: Berlin Wall (½–½)"><span class="g-num">G1</span><span class="g-res">½–½</span></a>
+        <a class="wcc-strip-cell" href="/chess/world-championship#game-2" title="Game 2: London System (½–½)"><span class="g-num">G2</span><span class="g-res">½–½</span></a>
+        <a class="wcc-strip-cell" href="/chess/world-championship#game-3" title="Game 3: Berlin Cordel (½–½)"><span class="g-num">G3</span><span class="g-res">½–½</span></a>
+        <a class="wcc-strip-cell" href="/chess/world-championship#game-4" title="Game 4: Petrov Modern (½–½)"><span class="g-num">G4</span><span class="g-res">½–½</span></a>
+        <a class="wcc-strip-cell is-sindarov" href="/chess/world-championship#game-5" title="Game 5: Sindarov wins 1–0 (31...Qd2??)"><span class="g-num">G5</span><span class="g-res">1–0</span></a>
+        <a class="wcc-strip-cell is-sindarov" href="/chess/world-championship#game-6" title="Game 6: Sindarov wins 0–1 (13...Rxf3! Brilliancy)"><span class="g-num">G6</span><span class="g-res">0–1</span></a>
+        <a class="wcc-strip-cell" href="/chess/world-championship#game-7" title="Game 7: French Exchange (½–½)"><span class="g-num">G7</span><span class="g-res">½–½</span></a>
+        <a class="wcc-strip-cell" href="/chess/world-championship#game-8" title="Game 8: Symmetrical English (½–½)"><span class="g-num">G8</span><span class="g-res">½–½</span></a>
+        <a class="wcc-strip-cell" href="/chess/world-championship#game-9" title="Game 9: Modern Defense Scramble (½–½)"><span class="g-num">G9</span><span class="g-res">½–½</span></a>
+        <a class="wcc-strip-cell" href="/chess/world-championship#game-10" title="Game 10: Petrov 17.Ng5! Sac (½–½)"><span class="g-num">G10</span><span class="g-res">½–½</span></a>
+        <a class="wcc-strip-cell is-gukesh" href="/chess/world-championship#game-11" title="Game 11: Gukesh wins 0–1 in 68 moves"><span class="g-num">G11</span><span class="g-res">0–1</span></a>
+        <a class="wcc-strip-cell is-sindarov" href="/chess/world-championship#game-12" title="Game 12: Sindarov birthday win 0–1 (33...Qe2+!)"><span class="g-num">G12</span><span class="g-res">0–1</span></a>
+        <a class="wcc-strip-cell is-clinch" href="/chess/world-championship#game-13" title="Game 13: Alapin Sicilian draw clinches title (7.5–5.5)"><span class="g-num">G13</span><span class="g-res">½–½</span></a>
+      </div>
+
+      <!-- Key Highlights Row -->
+      <div class="wcc-highlights-row">
+        <a class="wcc-hl-card" href="/chess/world-championship#game-5">
+          <span class="wcc-hl-tag">Game 5 · First Blood</span>
+          <span class="wcc-hl-text">Gukesh blunders <code>31...Qd2??</code> into a lost rook ending; Sindarov converts for 3–2.</span>
+        </a>
+        <a class="wcc-hl-card" href="/chess/world-championship#game-6">
+          <span class="wcc-hl-tag">Game 6 · Geneva Brilliancy</span>
+          <span class="wcc-hl-text">Sindarov's Hyperaccelerated Dragon <code>13...Rxf3!</code> exchange sac wins in 25 moves.</span>
+        </a>
+        <a class="wcc-hl-card" href="/chess/world-championship#game-11">
+          <span class="wcc-hl-tag">Game 11 · Comeback</span>
+          <span class="wcc-hl-text">Gukesh grinds out a 68-move Black victory after <code>54.Rc4??</code> to cut the lead to 6–5.</span>
+        </a>
+        <a class="wcc-hl-card" href="/chess/world-championship#game-12">
+          <span class="wcc-hl-tag">Games 12–13 · Coronation</span>
+          <span class="wcc-hl-text">Birthday queen sacrifice <code>33...Qe2+!</code> makes it 7–5 before a 69-move draw seals the crown.</span>
+        </a>
+      </div>
+    </section>
   </div>
 
   <!-- Dragging Ghost Layer -->
@@ -338,6 +416,6 @@
   <!-- Subtle Toast Notification -->
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="/chess/js/main.js?v=2"></script>
+  <script type="module" src="/chess/js/main.js?v=3"></script>
 </body>
 </html>

@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="walnut">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Complete analysis of the 2026 FIDE World Chess Championship match between Javokhir Sindarov and Gukesh Dommaraju (7.5–5.5) in Geneva, with final score, game-by-game results, Stockfish evaluations, and interactive move-by-move replay of all 13 games.">
+  <meta name="theme-color" content="#0e1116">
+  <title>Sindarov vs. Gukesh — 2026 World Chess Championship Analysis · Chess Studio</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2311151c'/%3E%3Cpath d='M32 14c-4.2 0-7.5 3.3-7.5 7.5 0 2.1.8 4 2.2 5.4-4 1.8-6.7 5.7-6.7 10.4 0 2.5.9 4.9 2.4 6.7-2.6 1.5-4.4 4.1-4.9 7h29c-.5-2.9-2.3-5.5-4.9-7 1.5-1.8 2.4-4.2 2.4-6.7 0-4.7-2.7-8.6-6.7-10.4 1.4-1.4 2.2-3.3 2.2-5.4 0-4.2-3.3-7.5-7.5-7.5z' fill='%23f59e0b'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/chess/styles.css?v=3">
+  <link rel="stylesheet" href="/chess/wcc.css?v=1">
+</head>
+<body>
+  <div class="app-shell wcc-shell">
+    <!-- Top Editorial Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <a class="back-link" href="https://sridharvanka.me" title="Back to sridharvanka.me">
+          <span aria-hidden="true">←</span>
+          <span>sridharvanka.me</span>
+        </a>
+        <div class="divider-dot" aria-hidden="true"></div>
+        <a class="brand brand-link" href="/chess">
+          <span class="brand-mark" aria-hidden="true">♞</span>
+          <span class="brand-title">Chess Studio</span>
+        </a>
+        <nav class="studio-nav" aria-label="Chess Studio sections">
+          <a class="studio-nav-link" href="/chess">Play &amp; Coach</a>
+          <a class="studio-nav-link active" href="/chess/world-championship" aria-current="page">WCC 2026</a>
+        </nav>
+      </div>
+
+      <div class="topbar-right">
+        <div class="theme-picker" role="group" aria-label="Board theme">
+          <button type="button" class="theme-chip active" data-theme-btn="walnut" title="Classic Walnut">
+            <span class="swatch swatch-walnut"></span>
+            <span class="theme-label">Walnut</span>
+          </button>
+          <button type="button" class="theme-chip" data-theme-btn="emerald" title="Slate Emerald">
+            <span class="swatch swatch-emerald"></span>
+            <span class="theme-label">Emerald</span>
+          </button>
+          <button type="button" class="theme-chip" data-theme-btn="tournament" title="Tournament Blue">
+            <span class="swatch swatch-tournament"></span>
+            <span class="theme-label">Blue</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="wcc-main">
+      <!-- Hero & Final Match Scoreboard -->
+      <section class="wcc-hero" aria-label="Match Final Score">
+        <div class="wcc-eyebrow-row">
+          <span class="wcc-pill-gold">19th Undisputed World Chess Champion</span>
+          <span class="wcc-meta-text">Fondation Martin Bodmer · Geneva, Switzerland · Nov 24 – Dec 10, 2026</span>
+        </div>
+
+        <h1 class="wcc-h1">Sindarov vs. Gukesh: 2026 World Championship</h1>
+        <p class="wcc-lead">
+          In the youngest World Chess Championship match in history, 21-year-old Uzbek challenger <strong>Javokhir Sindarov</strong> defeated defending champion <strong>Gukesh Dommaraju</strong> <strong>7.5 – 5.5</strong> with a game to spare. Explore the final score, game-by-game results, Stockfish evaluations, and interactive move-by-move analysis of all 13 games.
+        </p>
+
+        <!-- Final Scoreboard Card -->
+        <div class="scoreboard-card">
+          <div class="player-box player-winner">
+            <div class="player-box-top">
+              <span class="player-flag">UZB</span>
+              <span class="player-role">Challenger · Candidates Winner</span>
+            </div>
+            <div class="player-box-name">
+              <span class="crown-icon" aria-hidden="true">♔</span>
+              <span>Javokhir Sindarov</span>
+            </div>
+            <div class="player-box-meta">GM · FIDE 2782 · World #4</div>
+            <div class="player-record-pills">
+              <span class="rec-pill rec-win">3 Wins</span>
+              <span class="rec-pill rec-draw">9 Draws</span>
+              <span class="rec-pill rec-loss">1 Loss</span>
+            </div>
+          </div>
+
+          <div class="score-center" aria-label="Final score 7.5 to 5.5">
+            <div class="score-label">Final Match Score</div>
+            <div class="score-digits">
+              <span class="score-num score-num-win">7.5</span>
+              <span class="score-sep">–</span>
+              <span class="score-num">5.5</span>
+            </div>
+            <div class="score-sub">Best of 14 · Clinched in Game 13</div>
+          </div>
+
+          <div class="player-box">
+            <div class="player-box-top">
+              <span class="player-flag">IND</span>
+              <span class="player-role">Defending Champion</span>
+            </div>
+            <div class="player-box-name">
+              <span class="king-icon" aria-hidden="true">♚</span>
+              <span>Gukesh Dommaraju</span>
+            </div>
+            <div class="player-box-meta">GM · FIDE 2710 · 18th World Champion</div>
+            <div class="player-record-pills">
+              <span class="rec-pill rec-win">1 Win</span>
+              <span class="rec-pill rec-draw">9 Draws</span>
+              <span class="rec-pill rec-loss">3 Losses</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Quick KPI Strip -->
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <span class="kpi-value">13 / 14</span>
+            <span class="kpi-label">Classical games played</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-value">4 Decisive</span>
+            <span class="kpi-label">Games 5, 6, 11 &amp; 12</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-value">567 Moves</span>
+            <span class="kpi-label">Shortest G2 (20) · Longest G13 (69)</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-value">3 Black Wins</span>
+            <span class="kpi-label">G6, G11 &amp; G12 all won by Black</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Score Progression Chart + 4-Phase Match Arc -->
+      <section class="wcc-section" aria-label="Match progression">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">How the Match Unfolded</h2>
+            <p class="section-desc">Cumulative score trajectory across all 13 classical games toward the 7.5-point championship threshold.</p>
+          </div>
+          <div class="chart-legend" aria-label="Chart legend">
+            <span class="legend-item"><span class="legend-dot legend-sindarov"></span>Sindarov (7.5)</span>
+            <span class="legend-item"><span class="legend-dot legend-gukesh"></span>Gukesh (5.5)</span>
+            <span class="legend-item"><span class="legend-dash"></span>Title line (7.5)</span>
+          </div>
+        </div>
+
+        <div class="panel chart-panel">
+          <div id="score-chart-wrap" class="score-chart-wrap"></div>
+        </div>
+
+        <div class="phases-grid" id="phases-grid"></div>
+      </section>
+
+      <!-- Game-by-Game Result View (Interactive Table) -->
+      <section class="wcc-section" id="results" aria-label="Game-by-game results">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Game-by-Game Results</h2>
+            <p class="section-desc">Click any round to load its moves, Stockfish evaluation graph, and broadcast clocks in the interactive viewer below.</p>
+          </div>
+          <div class="filter-bar" role="group" aria-label="Filter games">
+            <button type="button" class="filter-chip active" data-filter="all">All (13)</button>
+            <button type="button" class="filter-chip" data-filter="decisive">Decisive (4)</button>
+            <button type="button" class="filter-chip" data-filter="draw">Draws (9)</button>
+            <button type="button" class="filter-chip" data-filter="sindarov">Sindarov Wins (3)</button>
+            <button type="button" class="filter-chip" data-filter="gukesh">Gukesh Wins (1)</button>
+          </div>
+        </div>
+
+        <div class="panel table-panel">
+          <div class="table-scroll">
+            <table class="results-table">
+              <thead>
+                <tr>
+                  <th>Rd</th>
+                  <th>Date</th>
+                  <th>White</th>
+                  <th>Black</th>
+                  <th>Opening</th>
+                  <th>Moves</th>
+                  <th>Result</th>
+                  <th>Score</th>
+                  <th>Highlight</th>
+                </tr>
+              </thead>
+              <tbody id="results-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Interactive Game Study & Move-by-Move Replayer -->
+      <section class="wcc-section" id="replay-studio" aria-label="Interactive game replayer">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Interactive Game Replay &amp; Evaluation</h2>
+            <p class="section-desc">Step through every verified move from Geneva with official Stockfish evaluations, player clocks, and key-moment annotations. Use ← / → arrow keys to navigate.</p>
+          </div>
+          <div class="replay-head-actions">
+            <button type="button" class="btn btn-secondary btn-compact" id="btn-wcc-copy-pgn">Copy PGN</button>
+            <a class="btn btn-primary btn-compact" id="btn-open-studio" href="/chess">Analyze Position in Chess Studio →</a>
+          </div>
+        </div>
+
+        <!-- 13-Game Quick Selector Strip -->
+        <div class="game-selector-strip" id="game-selector-strip" role="tablist" aria-label="Select championship game"></div>
+
+        <!-- Replayer Workspace -->
+        <div class="replay-workspace">
+          <!-- Left: Eval Bar + Board + Controls -->
+          <div class="replay-board-col">
+            <div class="board-stage replay-stage">
+              <div class="eval-bar-wrap" aria-label="Stockfish evaluation">
+                <div class="eval-bar" id="wcc-eval-bar">
+                  <div class="eval-fill-white" id="wcc-eval-fill" style="height: 50%"></div>
+                  <span class="eval-score eval-score-top" id="wcc-eval-top"></span>
+                  <span class="eval-score eval-score-bottom" id="wcc-eval-bottom">0.0</span>
+                </div>
+              </div>
+
+              <div class="board-stack">
+                <!-- Top Player Strip with Clock -->
+                <div class="player-strip replay-player-strip">
+                  <div class="player-meta">
+                    <span class="player-avatar" id="wcc-top-avatar" aria-hidden="true">♚</span>
+                    <div class="player-text">
+                      <div class="player-name-row">
+                        <span class="player-name" id="wcc-top-name">Gukesh Dommaraju</span>
+                        <span class="player-badge" id="wcc-top-elo">2710</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="clock-pill" id="wcc-top-clock" title="Remaining FIDE broadcast clock">2:00:00</div>
+                </div>
+
+                <!-- 8x8 Replay Board -->
+                <div class="board-frame">
+                  <div class="chessboard wcc-chessboard" id="wcc-board" role="grid" aria-label="Championship replay board"></div>
+                </div>
+
+                <!-- Bottom Player Strip with Clock -->
+                <div class="player-strip replay-player-strip">
+                  <div class="player-meta">
+                    <span class="player-avatar" id="wcc-bottom-avatar" aria-hidden="true">♔</span>
+                    <div class="player-text">
+                      <div class="player-name-row">
+                        <span class="player-name" id="wcc-bottom-name">Javokhir Sindarov</span>
+                        <span class="player-badge" id="wcc-bottom-elo">2782</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="clock-pill" id="wcc-bottom-clock" title="Remaining FIDE broadcast clock">2:00:00</div>
+                </div>
+
+                <!-- Playback Controls -->
+                <div class="replay-controls" role="toolbar" aria-label="Move playback controls">
+                  <button type="button" class="btn btn-secondary" id="btn-first" title="Start of game (Home)">⏮</button>
+                  <button type="button" class="btn btn-secondary" id="btn-prev" title="Previous move (←)">◀</button>
+                  <button type="button" class="btn btn-accent" id="btn-autoplay" title="Play / Pause (Space)">▶ Play</button>
+                  <button type="button" class="btn btn-secondary" id="btn-next" title="Next move (→)">▶</button>
+                  <button type="button" class="btn btn-secondary" id="btn-last" title="End of game (End)">⏭</button>
+                  <button type="button" class="btn btn-secondary" id="btn-wcc-flip" title="Flip board (F)">⇅ Flip</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Game Metadata, Eval Graph, Key Moment Callout & Move List -->
+          <aside class="replay-side-col">
+            <div class="panel replay-meta-panel">
+              <div class="replay-meta-top">
+                <span class="round-pill" id="wcc-active-round">Game 6 · Nov 30, 2026</span>
+                <span class="result-badge" id="wcc-active-result">0–1</span>
+              </div>
+              <h3 class="replay-game-title" id="wcc-active-headline"></h3>
+              <div class="replay-opening-row">
+                <span class="opening-eco" id="wcc-active-eco">B27</span>
+                <span class="replay-opening-name" id="wcc-active-opening"></span>
+              </div>
+              <div class="key-moments-chips" id="wcc-active-moments"></div>
+            </div>
+
+            <!-- Interactive Eval Graph -->
+            <div class="panel eval-graph-panel">
+              <div class="panel-header">
+                <span class="setup-label">Evaluation Timeline</span>
+                <span class="eval-ply-label" id="wcc-ply-label">Start position</span>
+              </div>
+              <div class="eval-graph-wrap" id="wcc-eval-graph" title="Click anywhere on the evaluation graph to jump to that move"></div>
+            </div>
+
+            <!-- Current Move Annotation Callout -->
+            <div class="panel note-panel" id="wcc-move-note-panel">
+              <div class="note-badge-row">
+                <span class="class-badge tone-neutral" id="wcc-note-tag">Overview</span>
+                <span class="coach-move-meta" id="wcc-note-move">Starting position</span>
+              </div>
+              <p class="note-text" id="wcc-note-text"></p>
+            </div>
+
+            <!-- Interactive Move Notation -->
+            <div class="panel replay-moves-panel">
+              <div class="panel-header">
+                <span class="setup-label">Game Notation</span>
+                <a class="btn-link" id="wcc-lichess-link" href="https://lichess.org/broadcast/fide-world-chess-championship-2026/qfkdt8mn" target="_blank" rel="noopener noreferrer">Official Broadcast ↗</a>
+              </div>
+              <div class="wcc-move-list" id="wcc-move-list"></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- Full Game-by-Game Written Analysis (All 13 Games) -->
+      <section class="wcc-section" id="analysis" aria-label="Analysis of all 13 games">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Complete Game-by-Game Analysis</h2>
+            <p class="section-desc">Deep dive into every round — opening ideas, decisive turning points, clock battles, and clickable move chips that load straight onto the board.</p>
+          </div>
+        </div>
+
+        <div class="analysis-feed" id="analysis-feed"></div>
+      </section>
+    </main>
+
+    <footer class="wcc-footer">
+      <div class="wcc-footer-left">
+        <span>FIDE World Chess Championship 2026 · Geneva, Switzerland</span>
+        <span class="footer-sep">·</span>
+        <span>Moves, Stockfish evaluations &amp; broadcast clocks verified from official FIDE/Lichess PGNs</span>
+      </div>
+      <div class="wcc-footer-links">
+        <a href="/chess">← Back to Chess Studio</a>
+        <a href="https://sridharvanka.me">sridharvanka.me</a>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Subtle Toast Notification -->
+  <div class="toast hidden" id="wcc-toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/chess/js/wcc.js?v=1"></script>
+</body>
+</html>
