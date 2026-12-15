@@ -174,6 +174,482 @@ function effectiveCpLoss(bestScore, playedScore) {
   return Math.round(rawLoss);
 }
 
+const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+
+function getPieceSquareLabel(piece, sq) {
+  return `${PIECE_NAMES[piece.type]} on ${squareToAlgebraic(sq)}`;
+}
+
+function isFileOpenForColor(engine, col, color) {
+  let ownPawns = 0;
+  let oppPawns = 0;
+  for (let row = 0; row < 8; row++) {
+    const p = engine.board[(row << 3) | col];
+    if (p && p.type === PAWN) {
+      if (p.color === color) ownPawns++;
+      else oppPawns++;
+    }
+  }
+  if (ownPawns === 0 && oppPawns === 0) return 'open';
+  if (ownPawns === 0 && oppPawns > 0) return 'half-open';
+  return 'closed';
+}
+
+function isPassedPawn(engine, sq, color) {
+  const row = sq >> 3;
+  const col = sq & 7;
+  const opp = oppositeColor(color);
+  const step = color === WHITE ? -1 : 1;
+  for (let r = row + step; r >= 0 && r < 8; r += step) {
+    for (let dc = -1; dc <= 1; dc++) {
+      const c = col + dc;
+      if (c < 0 || c > 7) continue;
+      const p = engine.board[(r << 3) | c];
+      if (p && p.color === opp && p.type === PAWN) return false;
+    }
+  }
+  return true;
+}
+
+function detectPinByMovedPiece(engineAfter, movedSq, mover) {
+  const piece = engineAfter.board[movedSq];
+  if (!piece || piece.color !== mover) return null;
+  if (piece.type !== BISHOP && piece.type !== ROOK && piece.type !== QUEEN) return null;
+
+  const opp = oppositeColor(mover);
+  const dirs = [];
+  if (piece.type === BISHOP || piece.type === QUEEN) dirs.push([-1, -1], [-1, 1], [1, -1], [1, 1]);
+  if (piece.type === ROOK || piece.type === QUEEN) dirs.push([-1, 0], [1, 0], [0, -1], [0, 1]);
+
+  const r0 = movedSq >> 3;
+  const c0 = movedSq & 7;
+
+  for (const [dr, dc] of dirs) {
+    let r = r0 + dr;
+    let c = c0 + dc;
+    let firstEnemy = null;
+    while (r >= 0 && r < 8 && c >= 0 && c < 8) {
+      const sq = (r << 3) | c;
+      const p = engineAfter.board[sq];
+      if (p) {
+        if (p.color === mover) break;
+        if (!firstEnemy) {
+          if (p.type === KING) break;
+          firstEnemy = { square: sq, piece: p };
+        } else {
+          // Meaningful pin: non-pawn pinned to King/Queen/higher piece, or pawn pinned directly to King
+          const validPin = firstEnemy.piece.type === PAWN
+            ? p.type === KING
+            : (p.type === KING || p.type === QUEEN || PIECE_VALUES[p.type] > PIECE_VALUES[firstEnemy.piece.type]);
+          if (validPin) {
+            return {
+              pinned: firstEnemy,
+              behind: { square: sq, piece: p }
+            };
+          }
+          break;
+        }
+      }
+      r += dr;
+      c += dc;
+    }
+  }
+  return null;
+}
+
+function getNewThreatsByMovedPiece(engineAfter, movedSq, mover) {
+  const opp = oppositeColor(mover);
+  const movedPiece = engineAfter.board[movedSq];
+  if (!movedPiece || movedPiece.color !== mover) return [];
+  const movedVal = PIECE_VALUES[movedPiece.type];
+  const threats = [];
+
+  for (let sq = 0; sq < 64; sq++) {
+    const p = engineAfter.board[sq];
+    if (!p || p.color !== opp || p.type === KING) continue;
+    const attackers = engineAfter.getAttackers(sq, mover);
+    if (!attackers.some(a => a.square === movedSq)) continue;
+
+    const defenders = engineAfter.getAttackers(sq, opp);
+    const val = PIECE_VALUES[p.type];
+    const undefended = defenders.length === 0;
+    const valuableTarget = val >= 300 || val > movedVal || (p.type === PAWN && CENTER_SQUARES.has(sq));
+
+    if (undefended || valuableTarget) {
+      threats.push({ square: sq, alg: squareToAlgebraic(sq), piece: p, value: val, undefended });
+    }
+  }
+
+  threats.sort((a, b) => (b.undefended ? 400 : 0) + b.value - ((a.undefended ? 400 : 0) + a.value));
+  return threats;
+}
+
+function getNewlyDefendedAllies(engineBefore, engineAfter, movedSq, mover) {
+  const opp = oppositeColor(mover);
+  const backRow = mover === WHITE ? 7 : 0;
+  const defended = [];
+
+  for (let sq = 0; sq < 64; sq++) {
+    if (sq === movedSq) continue;
+    const p = engineAfter.board[sq];
+    if (!p || p.color !== mover || p.type === KING) continue;
+
+    const nowDefendedByMoved = engineAfter.getAttackers(sq, mover).some(a => a.square === movedSq);
+    if (!nowDefendedByMoved) continue;
+
+    const oppAttackers = engineAfter.getAttackers(sq, opp);
+    const prevDefenders = engineBefore.getAttackers(sq, mover).length;
+    const nowDefenders = engineAfter.getAttackers(sq, mover).length;
+    const isCentralPawn = p.type === PAWN && CENTER_SQUARES.has(sq);
+    const isSafeBackRankPiece = (sq >> 3) === backRow && oppAttackers.length === 0;
+
+    if (nowDefenders > prevDefenders && !isSafeBackRankPiece && (oppAttackers.length > 0 || isCentralPawn || p.type !== PAWN)) {
+      const priority = (oppAttackers.length > 0 ? 1000 : 0) + (isCentralPawn ? 600 : PIECE_VALUES[p.type]);
+      defended.push({
+        square: sq,
+        alg: squareToAlgebraic(sq),
+        piece: p,
+        underAttack: oppAttackers.length > 0,
+        priority
+      });
+    }
+  }
+
+  defended.sort((a, b) => b.priority - a.priority);
+  return defended;
+}
+
+function getControlledCenterSquares(engineAfter, movedSq, mover) {
+  const squares = [];
+  for (const csq of CENTER_SQUARES) {
+    if (csq === movedSq) continue;
+    if (engineAfter.getAttackers(csq, mover).some(a => a.square === movedSq)) {
+      squares.push(squareToAlgebraic(csq));
+    }
+  }
+  return squares;
+}
+
+function describeConcreteMoveIdea(engineBefore, move, { includeVerb = true, openingName = '' } = {}) {
+  const mover = move.piece.color;
+  const opp = oppositeColor(mover);
+  const oppName = opp === WHITE ? 'White' : 'Black';
+  const pieceName = PIECE_NAMES[move.piece.type];
+  const fromAlg = squareToAlgebraic(move.from);
+  const toAlg = squareToAlgebraic(move.to);
+  const ply = engineBefore.history.length;
+
+  const engineAfter = engineBefore.clone();
+  engineAfter.makeMoveInternal(move);
+
+  const afterStatus = engineAfter.getGameStatus();
+  if (afterStatus.over && afterStatus.reason === 'checkmate') {
+    return includeVerb ? 'Delivers immediate checkmate.' : 'delivers immediate checkmate';
+  }
+
+  const hangingBefore = findHangingPieces(engineBefore, mover);
+  const hangingAfter = findHangingPieces(engineAfter, mover);
+  const forkTargets = detectForkTargets(engineAfter, move.to, mover);
+  const pinInfo = detectPinByMovedPiece(engineAfter, move.to, mover);
+  const newThreats = getNewThreatsByMovedPiece(engineAfter, move.to, mover);
+  const newlyDefended = getNewlyDefendedAllies(engineBefore, engineAfter, move.to, mover);
+  const centerControlled = getControlledCenterSquares(engineAfter, move.to, mover);
+  const inCheckOpp = engineAfter.isInCheck(opp);
+  const endgame = isEndgame(engineAfter);
+  const backRow = mover === WHITE ? 7 : 0;
+
+  const clauses = [];
+
+  if (move.promotion) {
+    clauses.push(`promotes the pawn on ${toAlg} to a ${PIECE_NAMES[move.promotion]}`);
+  }
+
+  if (move.isCastle) {
+    const side = (move.to & 7) === 6 ? 'kingside' : 'queenside';
+    clauses.push(`castles ${side}, securing your king and activating the rook`);
+  }
+
+  if (forkTargets.length >= 2) {
+    const names = forkTargets.slice(0, 2).map(t => getPieceSquareLabel(t.piece, t.square)).join(' and ');
+    clauses.push(`forks ${oppName}'s ${names}`);
+  }
+
+  if (move.captured) {
+    const capName = PIECE_NAMES[move.captured.type];
+    const capVal = PIECE_VALUES[move.captured.type];
+    const movedVal = PIECE_VALUES[move.piece.type];
+    const wasUndefended = engineBefore.getAttackers(move.to, opp).length === 0;
+    if (capVal > movedVal) {
+      clauses.push(`wins the higher-value ${capName} on ${toAlg}`);
+    } else if (wasUndefended) {
+      clauses.push(`captures the undefended ${capName} on ${toAlg}`);
+    } else {
+      clauses.push(`trades into ${toAlg}, capturing the ${capName}`);
+    }
+  }
+
+  // Did this rescue an attacked piece or defend a hanging ally?
+  if (hangingBefore.length > 0 && clauses.length < 2) {
+    const rescued = hangingBefore.find(h => h.square === move.from && !hangingAfter.some(a => a.square === move.to));
+    const savedOther = hangingBefore.find(h => h.square !== move.from && !hangingAfter.some(a => a.square === h.square));
+    if (rescued) {
+      clauses.push(`moves your threatened ${pieceName} from ${fromAlg} to safety on ${toAlg}`);
+    } else if (savedOther) {
+      clauses.push(`defends your threatened ${getPieceSquareLabel(savedOther.piece, savedOther.square)}`);
+    }
+  }
+
+  if (inCheckOpp && clauses.length < 2) {
+    clauses.push(`gives check to seize the initiative`);
+  }
+
+  // Development off the back rank
+  if ((move.piece.type === KNIGHT || move.piece.type === BISHOP) && (move.from >> 3) === backRow && clauses.length < 2) {
+    const targetDesc = EXTENDED_CENTER.has(move.to) ? `toward the center (${toAlg})` : `to ${toAlg}`;
+    clauses.push(`develops the ${pieceName} ${targetDesc}`);
+  }
+
+  // Pinning an enemy piece (e.g., Bg5 pinning Nf6 to Qd8, Bb5 pinning Nc6 to Ke8)
+  if (pinInfo && clauses.length < 2) {
+    clauses.push(`pins ${oppName}'s ${getPieceSquareLabel(pinInfo.pinned.piece, pinInfo.pinned.square)} to the ${PIECE_NAMES[pinInfo.behind.piece.type]}`);
+  }
+
+  // Rook to open/half-open file
+  if (move.piece.type === ROOK && clauses.length < 2) {
+    const fileStatus = isFileOpenForColor(engineAfter, move.to & 7, mover);
+    if (fileStatus === 'open' || fileStatus === 'half-open') {
+      clauses.push(`places the rook on the ${fileStatus} ${FILES[move.to & 7]}-file`);
+    }
+  }
+
+  // Central pawn push or passed pawn advance
+  if (move.piece.type === PAWN && clauses.length < 2) {
+    if (isPassedPawn(engineAfter, move.to, mover) && ((mover === WHITE && (move.to >> 3) <= 3) || (mover === BLACK && (move.to >> 3) >= 4))) {
+      clauses.push(`pushes your passed pawn to ${toAlg}`);
+    } else if (CENTER_SQUARES.has(move.to)) {
+      clauses.push(`claims central space on ${toAlg}, opening lines for your pieces`);
+    } else if (EXTENDED_CENTER.has(move.to)) {
+      clauses.push(`supports your central pawn structure from ${toAlg}`);
+    } else if (ply <= 16 && ((mover === WHITE && (move.to === 41 || move.to === 46)) || (mover === BLACK && (move.to === 17 || move.to === 22)))) {
+      clauses.push(`prepares to fianchetto the bishop on the long diagonal`);
+    }
+  }
+
+  // Newly defended friendly piece or central pawn (e.g., Nc3 defending e4!)
+  if (newlyDefended.length > 0 && clauses.length < 2) {
+    const ally = newlyDefended[0];
+    const verb = ally.underAttack ? 'protects your attacked' : 'reinforces your';
+    clauses.push(`${verb} ${getPieceSquareLabel(ally.piece, ally.square)}`);
+  }
+
+  // New tactical pressure on enemy piece/central pawn
+  if (newThreats.length > 0 && forkTargets.length < 2 && !pinInfo && clauses.length < 2) {
+    const target = newThreats[0];
+    const qual = target.undefended ? 'undefended ' : '';
+    clauses.push(`pressures ${oppName}'s ${qual}${getPieceSquareLabel(target.piece, target.square)}`);
+  }
+
+  // Central square control (especially great for Nc3, Nf3, Bc4, etc.)
+  if (centerControlled.length > 0 && clauses.length < 2 && !move.isCastle) {
+    const sqText = centerControlled.slice(0, 2).join(' and ');
+    clauses.push(`fights for control of ${sqText}`);
+  }
+
+  // Endgame king centralization
+  if (endgame && move.piece.type === KING && EXTENDED_CENTER.has(move.to) && clauses.length < 2) {
+    clauses.push(`centralizes the king for the endgame`);
+  }
+
+  // Opening name tie-in if available and short
+  if (openingName && clauses.length < 2) {
+    clauses.push(`steers into the ${openingName}`);
+  }
+
+  // Concrete fallback based on piece repositioning (never generic fluff)
+  if (clauses.length === 0) {
+    if (move.piece.type === PAWN) {
+      clauses.push(`gains space on ${toAlg} and adjusts the pawn structure`);
+    } else if (move.piece.type === KING) {
+      clauses.push(`improves king safety on ${toAlg}`);
+    } else if (EXTENDED_CENTER.has(move.to)) {
+      clauses.push(`repositions the ${pieceName} to an active central square (${toAlg})`);
+    } else {
+      clauses.push(`improves ${pieceName} coordination from ${fromAlg} to ${toAlg}`);
+    }
+  }
+
+  const combined = clauses.length === 1
+    ? clauses[0]
+    : `${clauses[0]} and ${clauses[1]}`;
+
+  return includeVerb ? `${capFirst(combined)}.` : combined;
+}
+
+function buildFollowUpAdvice(engineAfter, mover, playedMove, classification) {
+  const status = engineAfter.getGameStatus();
+  if (status.over) return null;
+
+  const opp = oppositeColor(mover);
+  const oppName = opp === WHITE ? 'White' : 'Black';
+  const ply = engineAfter.history.length;
+
+  // 1. Immediate hanging/attacked piece warning
+  const hanging = findHangingPieces(engineAfter, mover);
+  if (hanging.length > 0) {
+    const top = hanging[0];
+    return {
+      kind: 'warning',
+      text: `Watch out: your ${getPieceSquareLabel(top.piece, top.square)} is ${top.undefended ? 'undefended' : 'under fire'} — plan to defend or move it next.`
+    };
+  }
+
+  // 2. Check if any central pawn is attacked and undefended
+  for (const csq of CENTER_SQUARES) {
+    const p = engineAfter.board[csq];
+    if (p && p.color === mover && p.type === PAWN) {
+      const att = engineAfter.getAttackers(csq, opp);
+      const def = engineAfter.getAttackers(csq, mover);
+      if (att.length > def.length) {
+        return {
+          kind: 'warning',
+          text: `Watch for ${oppName} targeting your ${squareToAlgebraic(csq)} pawn — keep an eye on defending or advancing it.`
+        };
+      }
+    }
+  }
+
+  // 3. Uncastled king reminder in opening/early middlegame
+  if (ply >= 8 && ply <= 22 && isKingUncastledInCenter(engineAfter, mover)) {
+    const undeveloped = countUndevelopedMinors(engineAfter, mover);
+    if (undeveloped === 0) {
+      return {
+        kind: 'plan',
+        text: 'Next priority: castle to tuck your king away and connect your rooks.'
+      };
+    }
+    return {
+      kind: 'plan',
+      text: `Next priority: finish developing your remaining minor piece${undeveloped > 1 ? 's' : ''} and prepare to castle.`
+    };
+  }
+
+  // 4. Opening development reminder
+  if (ply <= 12) {
+    const undeveloped = countUndevelopedMinors(engineAfter, mover);
+    if (undeveloped >= 2 && !playedMove.isCastle) {
+      return {
+        kind: 'plan',
+        text: `Next idea: develop your remaining knights and bishops toward the center before launching an attack.`
+      };
+    }
+  }
+
+  // 5. Endgame king activity or passed pawn plan
+  if (isEndgame(engineAfter)) {
+    const ksq = engineAfter.kingSquares[mover];
+    if (!EXTENDED_CENTER.has(ksq)) {
+      return {
+        kind: 'plan',
+        text: 'Endgame tip: march your king toward the center to support your pawns and restrict enemy pieces.'
+      };
+    }
+    for (let sq = 0; sq < 64; sq++) {
+      const p = engineAfter.board[sq];
+      if (p && p.color === mover && p.type === PAWN && isPassedPawn(engineAfter, sq, mover)) {
+        return {
+          kind: 'plan',
+          text: `Endgame plan: support and advance your passed pawn on ${squareToAlgebraic(sq)}.`
+        };
+      }
+    }
+  }
+
+  // 6. Suboptimal move encouragement
+  if (classification === 'mistake' || classification === 'blunder') {
+    return {
+      kind: 'warning',
+      text: 'Tip: hover any suggested option above to preview its arrow on the board, or undo and retry the position.'
+    };
+  }
+
+  return null;
+}
+
+function buildAlternativesList(engineBefore, playedMove, playedScore, candidates, mover, classification) {
+  const playedUci = moveToUci(playedMove);
+  const isStandardStart = engineBefore.initialFen === STARTING_FEN;
+  const uciBefore = engineBefore.getUciHistory();
+  const isSuboptimal = classification === 'inaccuracy' || classification === 'mistake' || classification === 'blunder';
+
+  const seen = new Set([playedUci]);
+  const deduped = [];
+  for (const item of candidates) {
+    if (!item || !item.move) continue;
+    const uci = moveToUci(item.move);
+    if (seen.has(uci)) continue;
+    seen.add(uci);
+    deduped.push({ ...item, uci });
+  }
+
+  deduped.sort((a, b) => b.score - a.score);
+
+  const selected = [];
+  for (const cand of deduped) {
+    if (selected.length >= 3) break;
+    const deltaCp = cand.score - playedScore;
+
+    // When the player already played well, only surface genuinely viable alternatives (within 1.5 pawns)
+    if (!isSuboptimal && deltaCp < -150 && selected.length >= 1) continue;
+    // When the player blundered/erred, focus on moves that clearly outperform the played move
+    if (isSuboptimal && deltaCp < 20 && selected.length >= 1) continue;
+
+    const san = engineBefore.moveToSan(cand.move);
+    const scoreWhite = mover === WHITE ? cand.score : -cand.score;
+    const evalText = formatEval(scoreWhite);
+
+    let openingTag = '';
+    if (isStandardStart && uciBefore.length < 10) {
+      const op = identifyOpening([...uciBefore, cand.uci]);
+      if (op.inBook && op.name && op.name !== 'Starting Position') {
+        openingTag = op.name;
+      }
+    }
+
+    let relation = 'equal';
+    let deltaLabel = '≈ equal';
+    if (cand.score >= MATE_THRESHOLD && playedScore < MATE_THRESHOLD) {
+      relation = 'better';
+      deltaLabel = 'Forces mate';
+    } else if (deltaCp >= 30) {
+      relation = 'better';
+      deltaLabel = `+${(deltaCp / 100).toFixed(1)} better`;
+    } else if (deltaCp <= -30) {
+      relation = 'playable';
+      deltaLabel = `${(deltaCp / 100).toFixed(1)}`;
+    }
+
+    const idea = describeConcreteMoveIdea(engineBefore, cand.move, {
+      includeVerb: true,
+      openingName: openingTag
+    });
+
+    selected.push({
+      san,
+      uci: cand.uci,
+      from: cand.move.from,
+      to: cand.move.to,
+      scoreWhite,
+      evalText,
+      deltaCp: Math.round(deltaCp),
+      relation,
+      deltaLabel,
+      reason: idea
+    });
+  }
+
+  return selected;
+}
+
 function describeMoveQualityReason(engineBefore, engineAfter, playedMove, playedSan, bestMove, bestSan, classification, cpLoss, scores) {
   const mover = playedMove.piece.color;
   const opp = oppositeColor(mover);
@@ -201,7 +677,6 @@ function describeMoveQualityReason(engineBefore, engineAfter, playedMove, played
   const newlyHanging = hangingAfter.filter(
     h => !hangingBefore.some(b => b.square === h.square && b.piece.code === h.piece.code)
   );
-  const forkTargets = detectForkTargets(engineAfter, playedMove.to, mover);
   const bestForkTargets = (() => {
     if (!bestMove) return [];
     const tmp = engineBefore.clone();
@@ -209,11 +684,10 @@ function describeMoveQualityReason(engineBefore, engineAfter, playedMove, played
     return detectForkTargets(tmp, bestMove.to, mover);
   })();
 
-  // Suboptimal moves: explain concrete tactical/positional reason
+  // Suboptimal moves: explain concrete tactical/positional drawback + why bestMove is stronger
   if (classification === 'blunder' || classification === 'mistake' || classification === 'inaccuracy') {
     const reasons = [];
 
-    // 1. Moved piece itself landed en prise or another piece was left hanging
     const movedHanging = hangingAfter.find(h => h.square === playedMove.to);
     if (movedHanging && cpLoss >= 120) {
       reasons.push(
@@ -231,7 +705,6 @@ function describeMoveQualityReason(engineBefore, engineAfter, playedMove, played
       );
     }
 
-    // 2. Missed tactical opportunity with bestMove
     if (reasons.length === 0 && bestMove) {
       if (bestForkTargets.length >= 2) {
         const names = bestForkTargets.slice(0, 2).map(t => `${PIECE_NAMES[t.piece.type]} on ${t.alg}`).join(' and ');
@@ -245,8 +718,6 @@ function describeMoveQualityReason(engineBefore, engineAfter, playedMove, played
         reasons.push(`Castling (${bestSan}) would have secured your king and connected your rooks.`);
       } else if (ply <= 14 && playedMove.piece.type === QUEEN && countUndevelopedMinors(engineBefore, mover) >= 2) {
         reasons.push(`Bringing the queen out early can lose tempo; prioritize developing knights and bishops first.`);
-      } else if (ply <= 14 && bestMove.piece.type !== PAWN && (bestMove.piece.type === KNIGHT || bestMove.piece.type === BISHOP)) {
-        reasons.push(`Developing actively with ${bestSan} improves piece coordination and central control.`);
       } else if (endgame && bestMove.piece.type === KING) {
         reasons.push(`In the endgame, activating your king with ${bestSan} is critical.`);
       }
@@ -262,64 +733,31 @@ function describeMoveQualityReason(engineBefore, engineAfter, playedMove, played
       }
     }
 
-    if (bestSan && bestSan !== playedSan) {
-      reasons.push(`Better was ${bestSan}.`);
+    if (bestMove && bestSan && bestSan !== playedSan && !reasons[0].includes(bestSan)) {
+      const bestWhy = describeConcreteMoveIdea(engineBefore, bestMove, { includeVerb: false });
+      reasons.push(`${bestSan} was stronger — it ${bestWhy}.`);
     }
     return reasons.join(' ');
   }
 
-  // Positive moves: Brilliant, Best, Good
+  // Positive moves: Brilliant, Best, Good — always explain concretely what the move achieves
+  const concreteIdea = describeConcreteMoveIdea(engineBefore, playedMove, { includeVerb: false });
+
   if (classification === 'brilliant') {
-    if (forkTargets.length >= 2) {
-      return `Brilliant tactic! ${playedSan} sacrifices or risks material to fork ${oppName}'s pieces decisively.`;
-    }
-    return `Brilliant move! ${playedSan} finds a sharp tactical sacrifice that keeps the initiative.`;
-  }
-
-  if (playedMove.isCastle) {
-    return `${playedSan} tucks your king safely behind its pawn shield and activates the rook.`;
-  }
-
-  if (playedMove.promotion) {
-    return `Strong promotion with ${playedSan}, converting your passed pawn into decisive firepower.`;
-  }
-
-  if (forkTargets.length >= 2) {
-    const names = forkTargets.slice(0, 2).map(t => `${PIECE_NAMES[t.piece.type]} on ${t.alg}`).join(' and ');
-    return `Sharp double attack! ${playedSan} simultaneously threatens the ${names}.`;
-  }
-
-  if (playedMove.captured) {
-    const capName = PIECE_NAMES[playedMove.captured.type];
-    if (PIECE_VALUES[playedMove.captured.type] > PIECE_VALUES[playedMove.piece.type]) {
-      return `Clean tactical win — ${playedSan} captures a more valuable ${capName}.`;
-    }
-    return `Accurate capture with ${playedSan}, keeping the balance in your favor.`;
-  }
-
-  if (engineAfter.isInCheck(opp)) {
-    return `Active check with ${playedSan}, seizing the initiative and forcing ${oppName} to respond.`;
-  }
-
-  if (endgame && playedMove.piece.type === KING && EXTENDED_CENTER.has(playedMove.to)) {
-    return `Great endgame technique — centralizing your king with ${playedSan} helps control key squares.`;
-  }
-
-  if (ply <= 14) {
-    const backRow = mover === WHITE ? 7 : 0;
-    if ((playedMove.piece.type === KNIGHT || playedMove.piece.type === BISHOP) && (playedMove.from >> 3) === backRow) {
-      return `Sound development — ${playedSan} brings your ${pieceName} into play toward the center.`;
-    }
-    if (playedMove.piece.type === PAWN && CENTER_SQUARES.has(playedMove.to)) {
-      return `Claims vital central space with ${playedSan}, opening lines for your pieces.`;
-    }
+    return `Brilliant move! ${playedSan} risks material tactically and ${concreteIdea}.`;
   }
 
   if (classification === 'best') {
-    return `Spot-on! ${playedSan} is the top engine choice, maintaining maximum pressure.`;
+    return `Top choice! ${playedSan} ${concreteIdea}.`;
   }
 
-  return `Solid move — ${playedSan} keeps your position healthy and well-coordinated.`;
+  // Good move: note what it achieves + mention if bestSan was slightly sharper
+  if (bestMove && bestSan && bestSan !== playedSan && cpLoss >= 25) {
+    const bestWhy = describeConcreteMoveIdea(engineBefore, bestMove, { includeVerb: false });
+    return `Solid move — ${playedSan} ${concreteIdea}. (${bestSan} was slightly sharper: it ${bestWhy}.)`;
+  }
+
+  return `Solid move — ${playedSan} ${concreteIdea}.`;
 }
 
 // ============================================================================
@@ -337,17 +775,61 @@ export function analyzePlayerMove(engineBefore, playedMoveInput, options = {}) {
   const engineAfter = engineBefore.clone();
   engineAfter.makeMove(matched);
 
+  const uciBefore = engineBefore.getUciHistory();
   const uciAfter = engineAfter.getUciHistory();
   const isStandardStart = engineBefore.initialFen === STARTING_FEN;
+  const openingBefore = isStandardStart
+    ? identifyOpening(uciBefore)
+    : { eco: '', name: 'Custom Position', plan: '', inBook: false, bookMoves: [] };
   const openingAfter = isStandardStart
     ? identifyOpening(uciAfter)
     : { eco: '', name: 'Custom Position', plan: '', inBook: false, bookMoves: [] };
   const plyAfter = uciAfter.length;
 
-  // 1. Opening Book Move?
+  // 1. Opening Book Move? Still surface sibling book / top engine alternatives & concrete why!
   if (isStandardStart && plyAfter <= 12 && openingAfter.inBook && !options.ignoreBook) {
     const staticEvalWhite = evaluatePosition(engineAfter);
+    const playedScoreMover = mover === WHITE ? staticEvalWhite : -staticEvalWhite;
     const meta = CLASSIFICATIONS.book;
+
+    const bookCandidates = [];
+    for (const uci of (openingBefore.bookMoves || [])) {
+      if (uci === playedUci) continue;
+      const altMove = engineBefore.findLegalMove(uci);
+      if (!altMove) continue;
+      const altAfter = engineBefore.clone();
+      altAfter.makeMoveInternal(altMove);
+      const altEvalW = evaluatePosition(altAfter);
+      bookCandidates.push({
+        move: altMove,
+        score: mover === WHITE ? altEvalW : -altEvalW
+      });
+    }
+
+    // If fewer than 2 sibling book moves exist, run a quick lightweight depth-2 probe for sound alternatives
+    if (bookCandidates.length < 2) {
+      const quickSearch = searchBestMove(engineBefore, {
+        depth: 2,
+        timeLimitMs: 80,
+        quiescenceDepth: 2,
+        useBook: false,
+        noiseCp: 0,
+        suboptimalChance: 0,
+        forceEval: true
+      });
+      for (const r of (quickSearch.rootResults || [])) {
+        bookCandidates.push(r);
+      }
+    }
+
+    const alternatives = buildAlternativesList(engineBefore, matched, playedScoreMover, bookCandidates, mover, meta.id);
+    const concreteIdea = describeConcreteMoveIdea(engineBefore, matched, { includeVerb: false });
+    const followUp = buildFollowUpAdvice(engineAfter, mover, matched, meta.id);
+
+    const bookExplanation = openingAfter.plan
+      ? `${openingAfter.name}: ${openingAfter.plan}`
+      : `${openingAfter.name} — ${playedSan} ${concreteIdea}.`;
+
     return {
       classification: meta.id,
       meta,
@@ -362,7 +844,10 @@ export function analyzePlayerMove(engineBefore, playedMoveInput, options = {}) {
       scoreWhite: staticEvalWhite,
       evalText: formatEval(staticEvalWhite),
       opening: openingAfter,
-      explanation: `${openingAfter.name}: ${openingAfter.plan}`,
+      explanation: bookExplanation,
+      alternatives,
+      alternativesHeading: 'Other opening options',
+      followUp,
       color: mover
     };
   }
@@ -452,7 +937,17 @@ export function analyzePlayerMove(engineBefore, playedMoveInput, options = {}) {
     { bestScore, playedScore }
   );
 
-  const showBestArrow = (classId === 'inaccuracy' || classId === 'mistake' || classId === 'blunder') && bestUci !== playedUci;
+  // Build ranked candidate alternatives with concrete reasons
+  const candidatePool = [
+    ...(bestUci !== playedUci ? [{ move: bestMove, score: bestScore }] : []),
+    ...(search.rootResults || [])
+  ];
+  const alternatives = buildAlternativesList(engineBefore, matched, playedScore, candidatePool, mover, classId);
+  const isSuboptimal = classId === 'inaccuracy' || classId === 'mistake' || classId === 'blunder';
+  const alternativesHeading = isSuboptimal ? 'Better options to consider' : 'Other strong options';
+  const followUp = buildFollowUpAdvice(engineAfter, mover, matched, classId);
+
+  const showBestArrow = isSuboptimal && bestUci !== playedUci;
 
   return {
     classification: classId,
@@ -469,6 +964,9 @@ export function analyzePlayerMove(engineBefore, playedMoveInput, options = {}) {
     evalText: formatEval(scoreWhiteAfter),
     opening: openingAfter,
     explanation,
+    alternatives,
+    alternativesHeading,
+    followUp,
     color: mover
   };
 }

@@ -668,6 +668,16 @@ test('Coach distinguishes Book & Best moves from an obvious Queen Blunder', () =
   assert(blunderRes.cpLoss >= 250, `Expected cpLoss >= 250 for queen blunder, got ${blunderRes.cpLoss}`);
   assert(blunderRes.bestArrow && blunderRes.bestArrow.from >= 0 && blunderRes.bestArrow.to >= 0, 'Blunder should include bestArrow');
   assert(blunderRes.explanation && blunderRes.explanation.length > 15, 'Blunder explanation should be descriptive');
+  assert(Array.isArray(blunderRes.alternatives) && blunderRes.alternatives.length >= 1, 'Blunder should include ranked better alternatives');
+  assert(blunderRes.alternatives[0].reason && blunderRes.alternatives[0].reason.length > 10, 'Alternative should explain why');
+
+  // 4. Concrete explanation & candidate alternatives even for Best / Book moves (e.g. Nc3)
+  const eNc3 = new ChessEngine('r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3');
+  const nc3Res = analyzePlayerMove(eNc3, 'b1c3', { ignoreBook: true });
+  assert(nc3Res, 'Nc3 analysis returned null');
+  assert(!nc3Res.explanation.includes('maintaining maximum pressure'), `Expected concrete explanation, got generic: ${nc3Res.explanation}`);
+  assert(Array.isArray(nc3Res.alternatives) && nc3Res.alternatives.length >= 1, 'Nc3 should return other candidate options');
+  assert(nc3Res.alternatives.every(a => a.san && a.evalText && a.deltaLabel && a.reason && a.from >= 0 && a.to >= 0), 'Every alternative must include SAN, eval, delta, reason, and arrow squares');
 });
 
 test('Tiered getHint() returns legal move, valid arrow coordinates, and non-empty text', () => {

@@ -118,6 +118,8 @@ const state = {
   hintFen: '',
   hintTier: 0, // 0 = hidden, 1 = concept, 2 = piece, 3 = full arrow
   bestArrow: null, // { from, to, type: 'best' }
+  previewArrow: null, // { from, to, type: 'alt' } when hovering/selecting an alternative option
+  pinnedPreviewUci: null,
   showBestArrow: true,
   lastCoachAnalysis: null,
   drag: {
@@ -165,6 +167,10 @@ const el = {
   coachBadge: document.getElementById('coach-badge'),
   coachMoveMeta: document.getElementById('coach-move-meta'),
   coachMessage: document.getElementById('coach-message'),
+  coachAlternatives: document.getElementById('coach-alternatives'),
+  coachAlternativesTitle: document.getElementById('coach-alternatives-title'),
+  coachAlternativesList: document.getElementById('coach-alternatives-list'),
+  coachFollowup: document.getElementById('coach-followup'),
   coachSubactions: document.getElementById('coach-subactions'),
   btnRetryMove: document.getElementById('btn-retry-move'),
   btnToggleBestArrow: document.getElementById('btn-toggle-best-arrow'),
@@ -351,6 +357,9 @@ function renderArrows() {
   if (state.bestArrow && state.showBestArrow) {
     arrows.push(state.bestArrow);
   }
+  if (state.previewArrow) {
+    arrows.push(state.previewArrow);
+  }
   if (state.hintTier >= 3 && state.currentHint && state.currentHint.arrow) {
     arrows.push(state.currentHint.arrow);
   }
@@ -377,8 +386,10 @@ function renderArrows() {
     line.setAttribute('x2', x2.toFixed(1));
     line.setAttribute('y2', y2.toFixed(1));
     line.setAttribute('stroke-width', '14');
-    line.setAttribute('class', `board-arrow-line ${arr.type === 'best' ? 'board-arrow-best' : 'board-arrow-hint'}`);
-    line.setAttribute('marker-end', arr.type === 'best' ? 'url(#arrow-head-best)' : 'url(#arrow-head-hint)');
+    const cls = arr.type === 'best' ? 'board-arrow-best' : arr.type === 'alt' ? 'board-arrow-alt' : 'board-arrow-hint';
+    const marker = arr.type === 'best' ? 'url(#arrow-head-best)' : arr.type === 'alt' ? 'url(#arrow-head-alt)' : 'url(#arrow-head-hint)';
+    line.setAttribute('class', `board-arrow-line ${cls}`);
+    line.setAttribute('marker-end', marker);
     el.arrowLayer.appendChild(line);
   }
 }
@@ -570,23 +581,115 @@ function renderCoachStats() {
 }
 
 function renderCoachFeedback(analysis) {
+  state.previewArrow = null;
+  state.pinnedPreviewUci = null;
+
   if (!analysis) {
     el.coachBadge.className = 'class-badge tone-neutral';
     el.coachBadge.textContent = 'Ready';
     el.coachMoveMeta.textContent = engine.history.length === 0 ? 'Make your opening move' : 'Coach standby';
     el.coachMessage.textContent =
-      'Play a move on the board and I’ll evaluate accuracy, catch hanging pieces or missed tactics, and suggest improvements.';
+      'Play a move on the board and I’ll analyze accuracy, explain why it works or slips, and show other candidate moves to consider.';
+    el.coachAlternatives.classList.add('hidden');
+    el.coachAlternativesList.innerHTML = '';
+    el.coachFollowup.classList.add('hidden');
+    el.coachFollowup.textContent = '';
     el.coachSubactions.classList.add('hidden');
     return;
   }
 
-  const { meta, playedSan, cpLoss, explanation, bestArrow, bestSan } = analysis;
+  const { meta, playedSan, cpLoss, evalText, explanation, bestArrow, bestSan, alternatives, alternativesHeading, followUp } = analysis;
   el.coachBadge.className = `class-badge tone-${meta.tone}`;
   el.coachBadge.textContent = `${meta.symbol} ${meta.label}`;
 
-  const cpText = cpLoss > 15 ? ` · -${(cpLoss / 100).toFixed(1)}` : '';
+  const cpText = cpLoss > 15 ? ` · -${(cpLoss / 100).toFixed(1)}` : (evalText ? ` · ${evalText}` : '');
   el.coachMoveMeta.textContent = `${playedSan}${cpText}`;
   el.coachMessage.textContent = explanation;
+
+  // Render candidate alternatives with concrete "why" explanations & interactive arrow preview
+  el.coachAlternativesList.innerHTML = '';
+  if (alternatives && alternatives.length > 0) {
+    el.coachAlternativesTitle.textContent = alternativesHeading || 'Other strong options';
+    el.coachAlternatives.classList.remove('hidden');
+
+    for (const alt of alternatives) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'coach-alt-item';
+      btn.title = `Preview ${alt.san} on the board`;
+
+      const top = document.createElement('div');
+      top.className = 'coach-alt-top';
+
+      const left = document.createElement('div');
+      left.className = 'coach-alt-left';
+
+      const sanEl = document.createElement('span');
+      sanEl.className = 'coach-alt-san';
+      sanEl.textContent = alt.san;
+
+      const evalEl = document.createElement('span');
+      evalEl.className = 'coach-alt-eval';
+      evalEl.textContent = alt.evalText;
+
+      left.append(sanEl, evalEl);
+
+      const deltaEl = document.createElement('span');
+      deltaEl.className = `coach-alt-delta rel-${alt.relation}`;
+      deltaEl.textContent = alt.deltaLabel;
+
+      top.append(left, deltaEl);
+
+      const reasonEl = document.createElement('span');
+      reasonEl.className = 'coach-alt-reason';
+      reasonEl.textContent = alt.reason;
+
+      btn.append(top, reasonEl);
+
+      const showPreview = () => {
+        state.previewArrow = { from: alt.from, to: alt.to, type: 'alt' };
+        renderArrows();
+      };
+      const restorePreview = () => {
+        if (state.pinnedPreviewUci) {
+          const pinned = alternatives.find(a => a.uci === state.pinnedPreviewUci);
+          state.previewArrow = pinned ? { from: pinned.from, to: pinned.to, type: 'alt' } : null;
+        } else {
+          state.previewArrow = null;
+        }
+        renderArrows();
+      };
+
+      btn.addEventListener('mouseenter', showPreview);
+      btn.addEventListener('mouseleave', restorePreview);
+      btn.addEventListener('click', () => {
+        if (state.pinnedPreviewUci === alt.uci) {
+          state.pinnedPreviewUci = null;
+          state.previewArrow = null;
+        } else {
+          state.pinnedPreviewUci = alt.uci;
+          state.previewArrow = { from: alt.from, to: alt.to, type: 'alt' };
+        }
+        el.coachAlternativesList.querySelectorAll('.coach-alt-item').forEach(node => {
+          node.classList.toggle('is-previewing', node === btn && state.pinnedPreviewUci === alt.uci);
+        });
+        renderArrows();
+      });
+
+      el.coachAlternativesList.appendChild(btn);
+    }
+  } else {
+    el.coachAlternatives.classList.add('hidden');
+  }
+
+  // Render actionable follow-up / watch-for callout
+  if (followUp && followUp.text) {
+    el.coachFollowup.textContent = followUp.text;
+    el.coachFollowup.className = `coach-followup${followUp.kind === 'warning' ? ' is-warning' : ''}`;
+  } else {
+    el.coachFollowup.className = 'coach-followup hidden';
+    el.coachFollowup.textContent = '';
+  }
 
   if (bestArrow) {
     el.coachSubactions.classList.remove('hidden');
@@ -634,6 +737,8 @@ function executeHumanMove(move) {
   clearSelection();
   clearHint();
   state.bestArrow = null;
+  state.previewArrow = null;
+  state.pinnedPreviewUci = null;
   state.showBestArrow = true;
   state.lastBotMove = null;
   state.animateBotSq = -1;
@@ -1018,6 +1123,8 @@ function startNewGame({ customFen = null } = {}) {
 
   coachSession.reset();
   state.bestArrow = null;
+  state.previewArrow = null;
+  state.pinnedPreviewUci = null;
   state.showBestArrow = true;
   state.lastCoachAnalysis = null;
   state.evalScoreWhite = evaluatePosition(engine);
@@ -1044,6 +1151,8 @@ function undoMove() {
   clearSelection();
   clearHint();
   state.bestArrow = null;
+  state.previewArrow = null;
+  state.pinnedPreviewUci = null;
 
   // Against AI, undo back to the human player's turn (1 ply if bot was still thinking, else 2 plies)
   if (state.mode !== '2p') {
@@ -1073,6 +1182,8 @@ function redoMove() {
   clearSelection();
   clearHint();
   state.bestArrow = null;
+  state.previewArrow = null;
+  state.pinnedPreviewUci = null;
 
   engine.redo();
   if (state.mode !== '2p' && engine.redoStack.length > 0 && engine.turn !== state.mode) {
