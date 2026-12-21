@@ -26,7 +26,8 @@ import {
   CLASSIFICATIONS,
   CoachSession,
   analyzePlayerMove,
-  getHint
+  getHint,
+  askCoach
 } from './coach.js';
 
 import { getPieceSvg, getPieceLabel } from './pieces.js';
@@ -120,6 +121,10 @@ const state = {
   bestArrow: null, // { from, to, type: 'best' }
   previewArrow: null, // { from, to, type: 'alt' } when hovering/selecting an alternative option
   pinnedPreviewUci: null,
+  coachArrows: [], // arrows drawn by Ask Coach Q&A answers
+  coachHighlights: [], // { square, kind: 'focus' | 'danger' | 'good' }
+  askHistory: [], // { question, answer, contextLabel }
+  askThreadCollapsed: false,
   showBestArrow: true,
   lastCoachAnalysis: null,
   drag: {
@@ -181,6 +186,12 @@ const el = {
   hintTierPill: document.getElementById('hint-tier-pill'),
   btnNextHint: document.getElementById('btn-next-hint'),
   btnClearHint: document.getElementById('btn-clear-hint'),
+  coachChatThread: document.getElementById('coach-chat-thread'),
+  coachAskForm: document.getElementById('coach-ask-form'),
+  coachAskInput: document.getElementById('coach-ask-input'),
+  btnAskSubmit: document.getElementById('btn-ask-submit'),
+  btnAskClear: document.getElementById('btn-ask-clear'),
+  btnAskToggle: document.getElementById('btn-ask-toggle'),
   statAccuracy: document.getElementById('stat-accuracy'),
   statBest: document.getElementById('stat-best'),
   statGood: document.getElementById('stat-good'),
@@ -248,6 +259,11 @@ function clearSelection() {
   state.legalTargets = [];
 }
 
+function clearCoachOverlays() {
+  state.coachArrows = [];
+  state.coachHighlights = [];
+}
+
 // ============================================================================
 // Rendering
 // ============================================================================
@@ -272,6 +288,12 @@ function renderBoard() {
     legalToMap.set(m.to, m);
   }
   const hintSourceSq = state.hintTier >= 2 && state.currentHint ? state.currentHint.fromSquare : -1;
+  const coachHlMap = new Map();
+  for (const hl of state.coachHighlights) {
+    if (hl && hl.square >= 0 && hl.square <= 63) {
+      coachHlMap.set(hl.square, hl.kind || 'focus');
+    }
+  }
 
   const frag = document.createDocumentFragment();
   const files = 'abcdefgh';
@@ -297,6 +319,8 @@ function renderBoard() {
       if (state.selectedSquare === sq) sqEl.classList.add('selected');
       if (checkedKingSq === sq) sqEl.classList.add('in-check');
       if (hintSourceSq === sq) sqEl.classList.add('hint-source');
+      const coachHlKind = coachHlMap.get(sq);
+      if (coachHlKind) sqEl.classList.add(`coach-hl-${coachHlKind}`);
       if (state.drag.active && state.drag.overSquare === sq) sqEl.classList.add('drag-over');
 
       // Edge coordinates on left file and bottom rank
@@ -353,15 +377,26 @@ function squareCenterSvg(sq) {
 function renderArrows() {
   el.arrowLayer.innerHTML = '';
   const arrows = [];
+  const seenKeys = new Set();
+  const pushArrow = (arr) => {
+    if (!arr || arr.from === undefined || arr.to === undefined) return;
+    const key = `${arr.from}-${arr.to}-${arr.type}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    arrows.push(arr);
+  };
 
   if (state.bestArrow && state.showBestArrow) {
-    arrows.push(state.bestArrow);
+    pushArrow(state.bestArrow);
+  }
+  if (!state.previewArrow && state.coachArrows.length > 0) {
+    for (const ca of state.coachArrows) pushArrow(ca);
   }
   if (state.previewArrow) {
-    arrows.push(state.previewArrow);
+    pushArrow(state.previewArrow);
   }
   if (state.hintTier >= 3 && state.currentHint && state.currentHint.arrow) {
-    arrows.push(state.currentHint.arrow);
+    pushArrow(state.currentHint.arrow);
   }
 
   for (const arr of arrows) {
@@ -386,8 +421,20 @@ function renderArrows() {
     line.setAttribute('x2', x2.toFixed(1));
     line.setAttribute('y2', y2.toFixed(1));
     line.setAttribute('stroke-width', '14');
-    const cls = arr.type === 'best' ? 'board-arrow-best' : arr.type === 'alt' ? 'board-arrow-alt' : 'board-arrow-hint';
-    const marker = arr.type === 'best' ? 'url(#arrow-head-best)' : arr.type === 'alt' ? 'url(#arrow-head-alt)' : 'url(#arrow-head-hint)';
+    const cls = arr.type === 'best'
+      ? 'board-arrow-best'
+      : arr.type === 'alt'
+        ? 'board-arrow-alt'
+        : arr.type === 'threat'
+          ? 'board-arrow-threat'
+          : 'board-arrow-hint';
+    const marker = arr.type === 'best'
+      ? 'url(#arrow-head-best)'
+      : arr.type === 'alt'
+        ? 'url(#arrow-head-alt)'
+        : arr.type === 'threat'
+          ? 'url(#arrow-head-threat)'
+          : 'url(#arrow-head-hint)';
     line.setAttribute('class', `board-arrow-line ${cls}`);
     line.setAttribute('marker-end', marker);
     el.arrowLayer.appendChild(line);
@@ -736,6 +783,7 @@ function executeHumanMove(move) {
 
   clearSelection();
   clearHint();
+  clearCoachOverlays();
   state.bestArrow = null;
   state.previewArrow = null;
   state.pinnedPreviewUci = null;
@@ -827,6 +875,7 @@ function triggerAiMove(gen) {
         return;
       }
 
+      clearCoachOverlays();
       state.evalScoreWhite = result.scoreWhite;
       state.lastBotMove = {
         from: record.move.from,
@@ -1102,6 +1151,217 @@ window.addEventListener('pointerup', finishPointerDrag);
 window.addEventListener('pointercancel', finishPointerDrag);
 
 // ============================================================================
+// Ask the Coach Q&A Controller (Mid-Game Advice & Board Explanations)
+// ============================================================================
+
+function getAskContextLabel() {
+  const status = engine.getGameStatus();
+  if (status.over) return 'Game Over';
+  if (engine.history.length === 0) return 'Start';
+  const moveNum = Math.ceil(engine.history.length / 2);
+  const turnLabel = engine.turn === WHITE ? 'White' : 'Black';
+  return `Move ${moveNum} · ${turnLabel}`;
+}
+
+function handleAskCoach(questionText) {
+  const trimmed = (questionText || '').trim();
+  if (!trimmed) return;
+
+  state.askThreadCollapsed = false;
+  el.coachAskInput.value = '';
+
+  const gen = state.gameGeneration;
+  const perspectiveColor = state.mode === '2p' ? engine.turn : state.mode;
+  const contextLabel = getAskContextLabel();
+
+  const entry = {
+    question: trimmed,
+    contextLabel,
+    answer: null
+  };
+  state.askHistory.push(entry);
+  if (state.askHistory.length > 20) {
+    state.askHistory.shift();
+  }
+
+  renderCoachChatThread();
+
+  setTimeout(() => {
+    if (gen !== state.gameGeneration) return;
+    const answer = askCoach(engine, trimmed, {
+      perspectiveColor,
+      lastCoachAnalysis: state.lastCoachAnalysis
+    });
+    entry.answer = answer;
+    state.previewArrow = null;
+    state.pinnedPreviewUci = null;
+    state.coachArrows = Array.isArray(answer.arrows) ? answer.arrows.slice() : [];
+    state.coachHighlights = Array.isArray(answer.highlights) ? answer.highlights.slice() : [];
+
+    renderCoachChatThread();
+    renderBoard();
+    renderArrows();
+  }, 16);
+}
+
+function clearAskCoachHistory() {
+  state.askHistory = [];
+  state.askThreadCollapsed = false;
+  clearCoachOverlays();
+  state.previewArrow = null;
+  state.pinnedPreviewUci = null;
+  renderCoachChatThread();
+  renderBoard();
+  renderArrows();
+}
+
+function renderCoachChatThread() {
+  const hasHistory = state.askHistory.length > 0;
+  el.btnAskClear.classList.toggle('hidden', !hasHistory);
+  el.btnAskToggle.classList.toggle('hidden', !hasHistory);
+  el.btnAskToggle.textContent = state.askThreadCollapsed ? `Show (${state.askHistory.length})` : 'Hide';
+  el.btnAskToggle.setAttribute('aria-expanded', String(!state.askThreadCollapsed));
+
+  if (!hasHistory || state.askThreadCollapsed) {
+    el.coachChatThread.classList.add('hidden');
+    if (!hasHistory) el.coachChatThread.innerHTML = '';
+    return;
+  }
+
+  el.coachChatThread.classList.remove('hidden');
+  const frag = document.createDocumentFragment();
+
+  for (const item of state.askHistory) {
+    const userBubble = document.createElement('div');
+    userBubble.className = 'coach-msg-user';
+    userBubble.textContent = item.question;
+    frag.appendChild(userBubble);
+
+    const botCard = document.createElement('div');
+    botCard.className = 'coach-msg-bot';
+
+    if (!item.answer) {
+      const loading = document.createElement('p');
+      loading.className = 'coach-msg-headline';
+      loading.textContent = 'Analyzing position…';
+      botCard.appendChild(loading);
+      frag.appendChild(botCard);
+      continue;
+    }
+
+    const ans = item.answer;
+
+    const top = document.createElement('div');
+    top.className = 'coach-msg-top';
+
+    const tag = document.createElement('span');
+    tag.className = `coach-msg-tag tone-${ans.tone || 'neutral'}`;
+    tag.textContent = ans.tag || 'Coach';
+
+    const ctx = document.createElement('span');
+    ctx.className = 'coach-msg-ctx';
+    ctx.textContent = item.contextLabel;
+
+    top.append(tag, ctx);
+    botCard.appendChild(top);
+
+    const headline = document.createElement('p');
+    headline.className = 'coach-msg-headline';
+    headline.textContent = ans.headline;
+    botCard.appendChild(headline);
+
+    if (ans.bullets && ans.bullets.length > 0) {
+      const ul = document.createElement('ul');
+      ul.className = 'coach-chat-bullets';
+      for (const b of ans.bullets) {
+        const li = document.createElement('li');
+        li.textContent = b;
+        ul.appendChild(li);
+      }
+      botCard.appendChild(ul);
+    }
+
+    if (ans.moves && ans.moves.length > 0) {
+      const movesRow = document.createElement('div');
+      movesRow.className = 'coach-chat-moves';
+
+      for (const mv of ans.moves) {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = `coach-move-pill${mv.arrowType === 'threat' ? ' pill-threat' : ''}`;
+        pill.title = mv.reason ? `${mv.label || mv.san}: ${mv.reason}` : `Preview ${mv.san} on board`;
+
+        const sanSpan = document.createElement('span');
+        sanSpan.textContent = mv.san;
+        pill.appendChild(sanSpan);
+
+        if (mv.evalText) {
+          const evSpan = document.createElement('span');
+          evSpan.className = 'coach-move-pill-eval';
+          evSpan.textContent = mv.evalText;
+          pill.appendChild(evSpan);
+        }
+
+        const arrowType = mv.arrowType || 'alt';
+        const showMovePreview = () => {
+          state.previewArrow = { from: mv.from, to: mv.to, type: arrowType };
+          renderArrows();
+        };
+        const restoreMovePreview = () => {
+          if (state.pinnedPreviewUci) {
+            const pinned = (ans.moves || []).find(m => m.uci === state.pinnedPreviewUci);
+            state.previewArrow = pinned ? { from: pinned.from, to: pinned.to, type: pinned.arrowType || 'alt' } : null;
+          } else {
+            state.previewArrow = null;
+          }
+          renderArrows();
+        };
+
+        pill.addEventListener('mouseenter', showMovePreview);
+        pill.addEventListener('mouseleave', restoreMovePreview);
+        pill.addEventListener('click', () => {
+          if (state.pinnedPreviewUci === mv.uci) {
+            state.pinnedPreviewUci = null;
+            state.previewArrow = null;
+          } else {
+            state.pinnedPreviewUci = mv.uci;
+            state.previewArrow = { from: mv.from, to: mv.to, type: arrowType };
+          }
+          el.coachChatThread.querySelectorAll('.coach-move-pill').forEach((n) => {
+            n.classList.toggle('is-previewing', n === pill && state.pinnedPreviewUci === mv.uci);
+          });
+          renderArrows();
+        });
+
+        movesRow.appendChild(pill);
+      }
+
+      botCard.appendChild(movesRow);
+    }
+
+    if (ans.followUpSuggestions && ans.followUpSuggestions.length > 0 && item === state.askHistory[state.askHistory.length - 1]) {
+      const followRow = document.createElement('div');
+      followRow.className = 'coach-chat-followups';
+      for (const prompt of ans.followUpSuggestions) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'coach-followup-chip';
+        chip.textContent = prompt;
+        chip.addEventListener('click', () => handleAskCoach(prompt));
+        followRow.appendChild(chip);
+      }
+      botCard.appendChild(followRow);
+    }
+
+    frag.appendChild(botCard);
+  }
+
+  el.coachChatThread.innerHTML = '';
+  el.coachChatThread.appendChild(frag);
+  el.coachChatThread.scrollTop = el.coachChatThread.scrollHeight;
+}
+
+// ============================================================================
 // Control Actions: New Game, Undo, Redo, Flip, Mode, Difficulty, Theme, Export
 // ============================================================================
 
@@ -1112,6 +1372,9 @@ function startNewGame({ customFen = null } = {}) {
   state.animateBotSq = -1;
   clearSelection();
   clearHint();
+  clearCoachOverlays();
+  state.askHistory = [];
+  state.askThreadCollapsed = false;
   closePromotionModal();
   el.gameoverModal.classList.add('hidden');
 
@@ -1133,6 +1396,7 @@ function startNewGame({ customFen = null } = {}) {
   else if (state.mode === 'w') state.flipped = false;
 
   renderCoachFeedback(null);
+  renderCoachChatThread();
   renderAll();
 
   if (isAiTurn() && !engine.getGameStatus().over) {
@@ -1150,6 +1414,7 @@ function undoMove() {
   el.gameoverModal.classList.add('hidden');
   clearSelection();
   clearHint();
+  clearCoachOverlays();
   state.bestArrow = null;
   state.previewArrow = null;
   state.pinnedPreviewUci = null;
@@ -1181,6 +1446,7 @@ function redoMove() {
   if (state.aiThinking || engine.redoStack.length === 0) return;
   clearSelection();
   clearHint();
+  clearCoachOverlays();
   state.bestArrow = null;
   state.previewArrow = null;
   state.pinnedPreviewUci = null;
@@ -1254,6 +1520,22 @@ el.btnToggleBestArrow.addEventListener('click', () => {
 el.autoCoachToggle.addEventListener('change', (e) => {
   state.autoCoach = e.target.checked;
   showToast(state.autoCoach ? 'Auto-Coach enabled' : 'Auto-Coach paused');
+});
+
+// Ask the Coach Q&A listeners
+el.coachAskForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  handleAskCoach(el.coachAskInput.value);
+});
+
+document.querySelectorAll('[data-ask-prompt]').forEach((btn) => {
+  btn.addEventListener('click', () => handleAskCoach(btn.dataset.askPrompt));
+});
+
+el.btnAskClear.addEventListener('click', clearAskCoachHistory);
+el.btnAskToggle.addEventListener('click', () => {
+  state.askThreadCollapsed = !state.askThreadCollapsed;
+  renderCoachChatThread();
 });
 
 el.soundToggle.addEventListener('click', () => {

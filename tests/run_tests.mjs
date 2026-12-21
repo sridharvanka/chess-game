@@ -33,7 +33,8 @@ import {
   CLASSIFICATIONS,
   CoachSession,
   analyzePlayerMove,
-  getHint
+  getHint,
+  askCoach
 } from '../js/coach.js';
 
 // Cross-runtime logger (JavaScriptCore `print` or Node `console.log`)
@@ -735,6 +736,72 @@ test('CoachSession tracks accuracy, classification breakdown, color filter, and 
 
   session.reset();
   assertEqual(session.getStats().total, 0, 'Reset clears session');
+});
+
+test('askCoach() explains the board, plans, threats, candidate moves, squares, and last move', () => {
+  // 1. Board overview in Italian Game
+  const eng = new ChessEngine(STARTING_FEN);
+  for (const uci of ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'f8c5']) {
+    eng.makeMove(uci);
+  }
+  const overview = askCoach(eng, 'Explain this board', { perspectiveColor: WHITE });
+  assertEqual(overview.intent, 'explain_board', 'Explain board intent');
+  assert(overview.headline.includes('Italian Game'), `Expected Italian Game in headline, got: ${overview.headline}`);
+  assert(Array.isArray(overview.bullets) && overview.bullets.length >= 2, 'Overview should have concrete bullets');
+  assert(Array.isArray(overview.moves) && overview.moves.length >= 1, 'Overview should include candidate moves');
+
+  // 2. Plan / advice
+  const plan = askCoach(eng, 'What is my best plan?', { perspectiveColor: WHITE });
+  assertEqual(plan.intent, 'plan', 'Best plan intent');
+  assert(plan.moves.length >= 1, 'Plan should recommend candidate moves');
+  assert(plan.arrows.length >= 1, 'Plan should include a board arrow');
+
+  // 3. Opponent threat check via null-move probe (Scholar's Mate threat Qxf7#!)
+  const mateThreatEng = new ChessEngine(STARTING_FEN);
+  for (const uci of ['e2e4', 'e7e5', 'd1h5', 'b8c6', 'f1c4']) {
+    mateThreatEng.makeMove(uci);
+  }
+  const threats = askCoach(mateThreatEng, 'What is my opponent threatening?', { perspectiveColor: BLACK });
+  assertEqual(threats.intent, 'threats', 'Threat intent');
+  assertEqual(threats.tone, 'crimson', `Expected crimson alert for mate threat, got ${threats.tone}`);
+  assert(threats.headline.includes('Qxf7') || threats.bullets.some(b => b.includes('Qxf7')), `Expected Qxf7 mate threat detected, got: ${threats.headline} | ${threats.bullets.join(' ')}`);
+  assert(threats.arrows.some(a => a.type === 'threat'), 'Mate threat should draw a threat arrow');
+
+  // 4. "What if I play <move>?" live move check (blunder vs solid move + illegal move)
+  const blunderPos = new ChessEngine('4k3/8/2p5/8/8/8/3Q4/4K3 w - - 0 1');
+  const badCheck = askCoach(blunderPos, 'What if I play Qd5?', { perspectiveColor: WHITE });
+  assertEqual(badCheck.intent, 'move_eval', 'Move eval intent for Qd5');
+  assert(badCheck.headline.includes('Blunder'), `Expected Qd5 to rate as Blunder, got: ${badCheck.headline}`);
+  assert(badCheck.bullets.some(b => b.includes('cxd5')), `Expected refutation cxd5 mentioned, got: ${badCheck.bullets.join(' ')}`);
+
+  const illegalCheck = askCoach(blunderPos, 'What if I play Qh8?', { perspectiveColor: WHITE });
+  assertEqual(illegalCheck.intent, 'move_eval', 'Illegal move still routed to move_eval');
+  assert(illegalCheck.headline.includes('isn’t legal'), `Expected illegal move message, got: ${illegalCheck.headline}`);
+
+  // 5. Square inspection ("Is e5 safe?" even if e5 could look like a pawn move)
+  const sqCheck = askCoach(eng, 'Is e5 safe?', { perspectiveColor: WHITE });
+  assertEqual(sqCheck.intent, 'square_inspect', 'Square inspect intent for e5');
+  assert(sqCheck.headline.includes('e5'), `Expected e5 in headline, got: ${sqCheck.headline}`);
+  assert(sqCheck.highlights.some(h => h.square === algebraicToSquare('e5')), 'Should highlight e5 square');
+
+  // 6. Last move explanation (must not misroute "Why did Black play Bc5?" to move_eval!)
+  const lastMv = askCoach(eng, 'Why did Black play Bc5?', { perspectiveColor: WHITE });
+  assertEqual(lastMv.intent, 'last_move', 'Last move intent');
+  assert(lastMv.headline.includes('Bc5'), `Expected Bc5 in headline, got: ${lastMv.headline}`);
+
+  // 7. King safety, pawn structure, and game over
+  const kingResp = askCoach(eng, 'How is my king safety?', { perspectiveColor: WHITE });
+  assertEqual(kingResp.intent, 'king_safety', 'King safety intent');
+  assert(kingResp.moves.some(m => m.san === 'O-O'), 'Should surface legal O-O option');
+
+  const pawnResp = askCoach(eng, 'Explain the pawn structure', { perspectiveColor: WHITE });
+  assertEqual(pawnResp.intent, 'pawns', 'Pawn structure intent');
+
+  const mateOver = new ChessEngine('6k1/5ppp/8/8/8/8/8/3R2K1 w - - 0 1');
+  mateOver.makeMove('d1d8');
+  const overResp = askCoach(mateOver, 'Explain this board', { perspectiveColor: WHITE });
+  assertEqual(overResp.tag, 'Game Over', 'Game over tag');
+  assert(overResp.headline.includes('Checkmate'), 'Game over headline mentions checkmate');
 });
 
 // ============================================================================

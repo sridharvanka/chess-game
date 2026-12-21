@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0e1116">
   <title>Chess Studio — Play &amp; Interactive Coach</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2311151c'/%3E%3Cpath d='M32 14c-4.2 0-7.5 3.3-7.5 7.5 0 2.1.8 4 2.2 5.4-4 1.8-6.7 5.7-6.7 10.4 0 2.5.9 4.9 2.4 6.7-2.6 1.5-4.4 4.1-4.9 7h29c-.5-2.9-2.3-5.5-4.9-7 1.5-1.8 2.4-4.2 2.4-6.7 0-4.7-2.7-8.6-6.7-10.4 1.4-1.4 2.2-3.3 2.2-5.4 0-4.2-3.3-7.5-7.5-7.5z' fill='%23f59e0b'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/chess/styles.css?v=4">
+  <link rel="stylesheet" href="/chess/styles.css?v=5">
 </head>
 <body>
   <div class="app-shell">
@@ -105,6 +105,9 @@
                   </marker>
                   <marker id="arrow-head-alt" markerWidth="4.2" markerHeight="4.2" refX="2.5" refY="2.1" orient="auto">
                     <polygon points="0 0, 4.2 2.1, 0 4.2" fill="#22d3ee" />
+                  </marker>
+                  <marker id="arrow-head-threat" markerWidth="4.2" markerHeight="4.2" refX="2.5" refY="2.1" orient="auto">
+                    <polygon points="0 0, 4.2 2.1, 0 4.2" fill="#f43f5e" />
                   </marker>
                 </defs>
                 <g id="arrow-layer"></g>
@@ -286,6 +289,43 @@
             </div>
           </div>
 
+          <!-- Ask the Coach Q&A (Engine-Powered Mid-Game Advice & Board Explanations) -->
+          <div class="coach-ask-section" id="coach-ask-section">
+            <div class="coach-ask-header">
+              <div class="coach-ask-title-group">
+                <span class="coach-ask-label">Ask Coach</span>
+                <span class="coach-ask-pill">Live Board</span>
+              </div>
+              <div class="coach-ask-controls">
+                <button type="button" class="btn-mini btn-mini-ghost hidden" id="btn-ask-toggle" aria-expanded="true">Hide</button>
+                <button type="button" class="btn-mini btn-mini-ghost hidden" id="btn-ask-clear" title="Clear coach conversation">Clear</button>
+              </div>
+            </div>
+
+            <div class="coach-quick-chips" role="group" aria-label="Quick coach questions">
+              <button type="button" class="ask-chip" data-ask-prompt="Explain this board">Explain board</button>
+              <button type="button" class="ask-chip" data-ask-prompt="What is my best plan?">Best plan</button>
+              <button type="button" class="ask-chip" data-ask-prompt="What is my opponent threatening?">Threats?</button>
+              <button type="button" class="ask-chip" data-ask-prompt="Explain the last move">Last move</button>
+              <button type="button" class="ask-chip" data-ask-prompt="How is my king safety?">King safety</button>
+              <button type="button" class="ask-chip" data-ask-prompt="Explain the pawn structure">Pawns</button>
+            </div>
+
+            <div class="coach-chat-thread hidden" id="coach-chat-thread" aria-live="polite" aria-label="Coach conversation"></div>
+
+            <form class="coach-ask-form" id="coach-ask-form" autocomplete="off">
+              <input
+                type="text"
+                id="coach-ask-input"
+                class="coach-ask-input"
+                placeholder='Ask e.g. "What if Nf3?" or "Is e5 safe?"'
+                aria-label="Ask the chess coach a question"
+                spellcheck="false"
+              >
+              <button type="submit" class="btn-mini btn-mini-emerald coach-ask-submit" id="btn-ask-submit">Ask</button>
+            </form>
+          </div>
+
           <!-- Accuracy & Quality Breakdown -->
           <div class="stats-strip">
             <div class="accuracy-box">
@@ -427,6 +467,6 @@
   <!-- Subtle Toast Notification -->
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="/chess/js/main.js?v=4"></script>
+  <script type="module" src="/chess/js/main.js?v=5"></script>
 </body>
 </html>
