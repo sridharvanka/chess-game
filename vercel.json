@@ -6,6 +6,7 @@
     { "source": "/chess/world-championship", "destination": "/world-championship.html" },
     { "source": "/chess/world-championship/", "destination": "/world-championship.html" },
     { "source": "/world-championship/", "destination": "/world-championship.html" },
+    { "source": "/chess/api/:path*", "destination": "/api/:path*" },
     { "source": "/chess/:path*", "destination": "/:path*" }
   ],
   "headers": [

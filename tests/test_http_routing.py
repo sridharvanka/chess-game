@@ -262,6 +262,24 @@ def run_suite():
 
         run_test(f"WebKit JSC checkModuleSyntax passes on all {len(js_files)} files ({', '.join(js_files)})", test_js_syntax)
 
+        def test_api_coach_syntax_and_route():
+            api_path = os.path.join(ROOT_DIR, "api", "coach.js")
+            assert os.path.isfile(api_path), "Missing api/coach.js"
+            escaped = json.dumps(api_path)
+            proc = subprocess.run(
+                [JSC_BIN, "-e", f"checkModuleSyntax(readFile({escaped}));"],
+                capture_output=True,
+                text=True,
+            )
+            assert proc.returncode == 0, f"Syntax error in api/coach.js: {proc.stderr or proc.stdout}"
+
+            status, ct, body = fetch("/chess/api/coach")
+            assert status == 200 and "application/json" in ct.lower(), f"GET /chess/api/coach failed ({status}, {ct})"
+            parsed = json.loads(body.decode("utf-8"))
+            assert parsed.get("ok") is True, f"Unexpected GET /chess/api/coach payload: {parsed}"
+
+        run_test("api/coach.js passes ES module syntax check and /chess/api/coach route responds JSON", test_api_coach_syntax_and_route)
+
         def test_js_relative_imports():
             import_re = re.compile(r"""from\s+['"](\.[^'"]+)['"]""")
             for fname in js_files:

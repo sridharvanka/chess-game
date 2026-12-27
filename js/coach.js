@@ -1542,6 +1542,105 @@ function detectOpponentThreats(engine, defenderColor) {
   return { hanging, attackedCenterPawns, tacticalThreat, enemyPins };
 }
 
+const PIECE_WORD_TO_TYPE = {
+  pawn: PAWN,
+  knight: KNIGHT,
+  horse: KNIGHT,
+  bishop: BISHOP,
+  rook: ROOK,
+  castle: ROOK,
+  queen: QUEEN,
+  king: KING
+};
+
+const CHESS_CONCEPTS = {
+  fork: {
+    name: 'Fork',
+    summary: 'A fork is a single move that attacks two or more enemy pieces at the same time, forcing the opponent to lose material.',
+    tip: 'Knights are especially dangerous forkers because they jump over pieces and cannot be blocked.'
+  },
+  pin: {
+    name: 'Pin',
+    summary: 'A pin restricts an enemy piece from moving because doing so would expose a more valuable piece (or the king, in an absolute pin) behind it.',
+    tip: 'Attack a pinned piece again ("pile up on the pinned piece") rather than trading immediately.'
+  },
+  skewer: {
+    name: 'Skewer',
+    summary: 'A skewer is the reverse of a pin: a sliding piece attacks a high-value piece (like a king or queen) so when it moves, a piece behind it is won.',
+    tip: 'Look for kings and queens lined up along the same rank, file, or diagonal as rooks or bishops.'
+  },
+  'discovered attack': {
+    name: 'Discovered Attack',
+    summary: 'A discovered attack happens when moving one piece uncovers an attack from a bishop, rook, or queen sitting behind it.',
+    tip: 'A discovered check is especially strong because the moving piece gets a "free" move while the opponent must answer the check.'
+  },
+  'en passant': {
+    name: 'En Passant',
+    summary: 'When an enemy pawn advances two squares from its starting rank and lands directly beside your pawn, you may capture it on the very next turn as if it had moved only one square.',
+    tip: 'The right to capture en passant expires immediately if you do not take it on that exact turn.'
+  },
+  castling: {
+    name: 'Castling',
+    summary: 'Castling moves your king two squares toward a rook and jumps that rook over the king in one turn—tucking your king away while connecting your rooks.',
+    tip: 'You cannot castle if the king or rook has moved, if pieces are in between, if you are in check, or if the king passes through or lands on an attacked square.'
+  },
+  fianchetto: {
+    name: 'Fianchetto',
+    summary: 'A fianchetto develops a bishop onto the long diagonal (b2/g2 for White, b7/g7 for Black) after pushing the knight pawn one square.',
+    tip: 'A fianchettoed bishop exerts strong long-range pressure on the center and shields a kingside-castled king.'
+  },
+  outpost: {
+    name: 'Outpost',
+    summary: 'An outpost is a square (usually on the 4th–6th rank) protected by your own pawn that no enemy pawn can ever attack.',
+    tip: 'Knights thrive on central outposts because they cannot be chased away by pawns.'
+  },
+  'passed pawn': {
+    name: 'Passed Pawn',
+    summary: 'A passed pawn has no enemy pawns left on its own file or adjacent files to stop it from marching to promotion.',
+    tip: 'Passed pawns must be pushed! Place rooks behind passed pawns (either to support yours or stop your opponent’s).'
+  },
+  'isolated pawn': {
+    name: 'Isolated Pawn',
+    summary: 'An isolated pawn has no friendly pawns on the neighboring files, so it can only be defended by pieces.',
+    tip: 'If you have an isolated queen pawn, use its open lines for piece activity; if playing against one, blockade the square directly in front of it.'
+  },
+  'doubled pawn': {
+    name: 'Doubled Pawns',
+    summary: 'Doubled pawns are two pawns of the same color stacked on the same file after a capture.',
+    tip: 'They cannot protect each other and can become targets in an endgame, though they sometimes open useful rook files.'
+  },
+  'back rank': {
+    name: 'Back-Rank Mate',
+    summary: 'A back-rank mate occurs when a rook or queen delivers checkmate on the 1st or 8th rank because the enemy king is trapped behind its own unmoved pawns.',
+    tip: 'Creating "luft" (pushing h3/g3 or h6/g6) gives your king an escape square once rooks enter the game.'
+  },
+  tempo: {
+    name: 'Tempo',
+    summary: 'A tempo is a single turn or "unit of time" in chess—gaining a tempo means making a useful move that forces your opponent to waste a turn responding.',
+    tip: 'Developing a piece while attacking an opponent’s queen or loose piece gains a valuable tempo.'
+  },
+  zugzwang: {
+    name: 'Zugzwang',
+    summary: 'Zugzwang is a position where any legal move a player makes worsens their position—they would prefer to pass their turn, but chess rules forbid passing.',
+    tip: 'Zugzwang is most common in king-and-pawn endgames; opposition often decides who falls into it.'
+  },
+  gambit: {
+    name: 'Gambit',
+    summary: 'A gambit is an opening sacrifice (usually a pawn) made to gain rapid development, open lines, or strong central control.',
+    tip: 'When playing a gambit, play energetically—never let your opponent consolidate their extra material for free.'
+  },
+  stalemate: {
+    name: 'Stalemate',
+    summary: 'Stalemate is an immediate draw that occurs when the side to move is NOT in check yet has zero legal moves.',
+    tip: 'When winning big, always check that the enemy king still has a square (or give checks) so you do not accidentally stalemate.'
+  },
+  checkmate: {
+    name: 'Checkmate',
+    summary: 'Checkmate ends the game immediately: the king is in check and has no legal way to escape, block, or capture the checking piece.',
+    tip: 'Coordinate at least two pieces (or a queen/rook backed by a king or helper) to take away all escape squares.'
+  }
+};
+
 function tryResolveSanToken(engine, token) {
   if (!token) return null;
   const cleaned = token.replace(/^[("'[]+|[)"'.,!?;:\]]+$/g, '');
@@ -1571,20 +1670,208 @@ function tryResolveSanToken(engine, token) {
   return { move: null, token: cleaned };
 }
 
-function parseCoachQuestion(question, engine) {
+function tryResolveNaturalMove(engine, lower, raw, moveAskCue) {
+  const legalMoves = engine.generateLegalMoves();
+
+  // 1. "<piece> to/takes/captures/on <square>" (e.g. "move my knight to c3", "bishop takes f7")
+  const pieceToSq = lower.match(/\b(pawn|knight|horse|bishop|rook|queen|king)\s+(?:to|takes|take|captures|capture|x|on|onto|at)\s+([a-h][1-8])\b/);
+  if (pieceToSq) {
+    const pieceWord = pieceToSq[1];
+    const sqAlg = pieceToSq[2];
+    const sq = algebraicToSquare(sqAlg);
+    const pieceType = PIECE_WORD_TO_TYPE[pieceWord];
+    const usedOn = /\b(?:on|at)\s+[a-h][1-8]\b/.test(pieceToSq[0]);
+    const occupant = engine.board[sq];
+
+    // If the user wrote "knight on f3" and that piece is ALREADY sitting on f3 without a move cue, inspect it instead
+    if (usedOn && !moveAskCue && occupant && occupant.type === pieceType) {
+      return { intent: 'square_inspect', square: sq };
+    }
+
+    const wantCapture = /\b(?:takes|take|captures|capture|x)\b/.test(pieceToSq[0]);
+    const matches = legalMoves.filter(m => m.piece.type === pieceType && m.to === sq);
+    const preferred = wantCapture ? (matches.find(m => m.captured) || matches[0]) : matches[0];
+    if (preferred) {
+      return {
+        intent: 'move_eval',
+        move: preferred,
+        token: engine.moveToSan(preferred, legalMoves),
+        square: sq
+      };
+    }
+
+    return {
+      intent: 'move_eval',
+      move: null,
+      token: `${PIECE_NAMES[pieceType]} to ${sqAlg}`,
+      square: sq,
+      requestedPieceType: pieceType
+    };
+  }
+
+  // 2. "take/capture/sacrifice on <square>" (e.g. "Can I sacrifice on f7?", "What if I take on e5?")
+  const capOnSq = lower.match(/\b(?:take|takes|capture|captures|sac|sacrifice)\s+(?:on\s+|the\s+(?:pawn|knight|bishop|rook|queen)\s+on\s+)?([a-h][1-8])\b/);
+  if (capOnSq) {
+    const sqAlg = capOnSq[1];
+    const sq = algebraicToSquare(sqAlg);
+    const capMoves = legalMoves.filter(m => m.to === sq && m.captured);
+    if (capMoves.length > 0) {
+      // Pick the most forcing / best-scoring capture on that square
+      let bestCap = capMoves[0];
+      if (capMoves.length > 1) {
+        let bestScore = -Infinity;
+        for (const cm of capMoves) {
+          const ev = evaluateMove(engine, cm, { depth: 2, timeLimitMs: 40, quiescenceDepth: 2 });
+          if (ev && ev.score > bestScore) {
+            bestScore = ev.score;
+            bestCap = cm;
+          }
+        }
+      }
+      return {
+        intent: 'move_eval',
+        move: bestCap,
+        token: engine.moveToSan(bestCap, legalMoves),
+        square: sq
+      };
+    }
+    return {
+      intent: 'move_eval',
+      move: null,
+      token: `capture on ${sqAlg}`,
+      square: sq
+    };
+  }
+
+  // 3. "push/advance the <file> pawn" (e.g. "Should I push the f pawn?")
+  const pushFilePawn = lower.match(/\b(?:push|advance|move)\s+(?:my\s+|the\s+)?([a-h])[\s-]?pawn\b/);
+  if (pushFilePawn) {
+    const fileIdx = pushFilePawn[1].charCodeAt(0) - 97;
+    const pawnMoves = legalMoves.filter(m => m.piece.type === PAWN && (m.from & 7) === fileIdx && !m.captured);
+    if (pawnMoves.length > 0) {
+      // Prefer the 2-square advance or highest-scoring push
+      const chosen = pawnMoves[pawnMoves.length - 1];
+      return {
+        intent: 'move_eval',
+        move: chosen,
+        token: engine.moveToSan(chosen, legalMoves),
+        square: chosen.to
+      };
+    }
+    return {
+      intent: 'move_eval',
+      move: null,
+      token: `${pushFilePawn[1]}-pawn push`,
+      square: -1,
+      requestedPieceType: PAWN
+    };
+  }
+
+  // 4. Natural-language castling ("should I castle queenside?", "can I castle?", "what if I castle?")
+  if (/\bcastl(?:e|ing)\b/i.test(lower)) {
+    const wantQ = /\b(?:queen\s*-?\s*side|long|o-o-o|0-0-0)\b/i.test(lower);
+    const wantK = /\b(?:king\s*-?\s*side|short|o-o|0-0)\b/i.test(lower);
+    const askToCastle = moveAskCue || /\b(?:should|can|could|may|would|if)\s+i\s+castle\b/i.test(lower) || wantQ || wantK;
+    if (askToCastle) {
+      if (wantQ && !wantK) {
+        const qMove = engine.findLegalMove('O-O-O');
+        return {
+          intent: 'move_eval',
+          move: qMove,
+          token: 'O-O-O',
+          square: -1,
+          requestedCastleSide: 'queenside'
+        };
+      }
+      if (wantK && !wantQ) {
+        const kMove = engine.findLegalMove('O-O');
+        return {
+          intent: 'move_eval',
+          move: kMove,
+          token: 'O-O',
+          square: -1,
+          requestedCastleSide: 'kingside'
+        };
+      }
+      const anyCastle = engine.findLegalMove('O-O') || engine.findLegalMove('O-O-O');
+      if (anyCastle) {
+        return {
+          intent: 'move_eval',
+          move: anyCastle,
+          token: engine.moveToSan(anyCastle, legalMoves),
+          square: anyCastle.to
+        };
+      }
+      return { intent: 'king_safety' };
+    }
+  }
+
+  return null;
+}
+
+function matchChessConcept(lower) {
+  const askDefinition = /^(?:what(?:'s|\s+is|\s+are)\s+(?:a|an|the)?\s*|define\s+|explain\s+(?:the\s+concept\s+of\s+|what\s+(?:a|an)\s+)?|how\s+does\s+)/i.test(lower) ||
+    /\b(?:mean|means|definition)\b/i.test(lower);
+  if (!askDefinition) return null;
+
+  for (const key of Object.keys(CHESS_CONCEPTS)) {
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`\\b${escaped}s?\\b`, 'i');
+    if (re.test(lower)) {
+      return key;
+    }
+  }
+  return null;
+}
+
+function parseCoachQuestion(question, engine, options = {}) {
   const raw = (question || '').trim();
   const lower = raw.toLowerCase();
 
-  // Check explicit last-move questions before move_eval so "Why did Black play c5?" doesn't misroute
+  // 1. Chess concept definitions ("What is a pin?", "How does en passant work?")
+  const conceptKey = matchChessConcept(lower);
+  if (conceptKey) {
+    return { intent: 'concept_help', conceptKey };
+  }
+
+  // 2. Conversational follow-ups when there is prior chat history ("Why?", "Tell me more", "What if they take?")
+  const askHistory = Array.isArray(options.askHistory) ? options.askHistory : [];
+  const prevAnswered = [...askHistory].reverse().find(item => item && item.answer);
+  if (prevAnswered) {
+    const isShortFollowup = /^(?:why|why\?|how\s+so|explain\s+why|explain\s+more|tell\s+me\s+more|more\s+details?|elaborate|and\s+then|then\s+what|what\s+next|what\s+happens\s+next|after\s+that|continue)\??$/i.test(lower);
+    const isRecaptureFollowup = /\b(?:what\s+if\s+(?:they|he|she|black|white|opponent|the\s+bot|bot|ai)\s+(?:take|takes|capture|captures|accept|accepts)|if\s+they\s+take|and\s+if\s+they\s+take)\b/i.test(lower);
+    const isAltOptionFollowup = /\b(?:other\s+option|second\s+option|alternative|other\s+move|what\s+about\s+the\s+other|instead)\b/i.test(lower) && raw.split(/\s+/).length <= 8;
+    if (isShortFollowup || isRecaptureFollowup || isAltOptionFollowup) {
+      return {
+        intent: 'followup',
+        mode: isAltOptionFollowup ? 'alternative' : isRecaptureFollowup ? 'continuation' : 'elaborate',
+        previousAnswer: prevAnswered.answer,
+        previousQuestion: prevAnswered.question
+      };
+    }
+  }
+
+  // 3. Player's own last move / mistake / blunder questions ("Why was that a mistake?", "What did I miss?")
+  if (/\b(?:why\s+was\s+(?:that|my\s+(?:last\s+)?move)\s+(?:a\s+)?(?:bad|wrong|mistake|blunder|inaccuracy|weak)|did\s+i\s+(?:blunder|make\s+a\s+mistake|miss)|what\s+did\s+i\s+miss|what\s+went\s+wrong|was\s+my\s+(?:last\s+)?move\s+(?:good|bad|okay|ok|a\s+mistake|a\s+blunder)|explain\s+my\s+(?:last\s+)?move|how\s+was\s+my\s+(?:last\s+)?move)\b/i.test(lower)) {
+    return { intent: 'my_last_move' };
+  }
+
+  // 4. Explicit last-move questions before move_eval so "Why did Black play c5?" doesn't misroute
   if (/\b(last\s+move|previous\s+move|just\s+played|just\s+moved|why\s+did\s+(?:he|she|it|they|the\s+bot|bot|ai|black|white|opponent|you)\s+(?:play|move)|what\s+did\s+(?:black|white|bot|ai|opponent)\s+(?:just\s+)?(?:do|play|move))\b/i.test(lower)) {
     return { intent: 'last_move' };
   }
 
-  // Detect square inspection phrasing ("is e5 safe", "knight on f3", "about d4", "who controls e4")
-  const squareInspectCue = /\b(safe|square|control|controls|controlling|defend|defends|defended|attacked|attacking|on\s+[a-h][1-8]|about\s+[a-h][1-8]|piece\s+on|doing\s+on)\b/i.test(raw);
-  const moveAskCue = /\b(what\s+if|if\s+i\s+play|should\s+i\s+play|can\s+i\s+play|play\s+|try\s+|move\s+|is\s+\S+\s+(?:good|bad|okay|ok|legal|strong|best|a\s+blunder|a\s+mistake)|what\s+about\s+)\b/i.test(raw);
+  // Detect square inspection vs move evaluation phrasing (fixed trailing \b bug!)
+  const squareInspectCue = /\b(safe|square|control|controls|controlling|defend|defends|defended|attacked|attacking|on\s+[a-h][1-8]|about\s+[a-h][1-8]|piece\s+on|doing\s+on|weak\s+on)\b/i.test(raw);
+  const moveAskCue = /\b(what\s+if|if\s+i|should\s+i|can\s+i|could\s+i|play|try|move|push|advance|capture|take|sacrifice|sac|what\s+about)\b|\bis\s+\S+\s+(?:good|bad|okay|ok|legal|strong|best|a\s+blunder|a\s+mistake|safe)\b/i.test(raw);
 
-  // Extract explicit move or square tokens
+  // 5. Natural-language moves BEFORE bare-square token scanning ("move my knight to c3", "bishop to g5", "castle queenside")
+  const naturalMove = tryResolveNaturalMove(engine, lower, raw, moveAskCue);
+  if (naturalMove) {
+    return naturalMove;
+  }
+
+  // 6. Extract explicit SAN/UCI move or square tokens
   const tokens = raw.split(/\s+/).filter(Boolean);
   let matchedLegalMove = null;
   let mentionedMoveToken = null;
@@ -1607,17 +1894,6 @@ function parseCoachQuestion(question, engine) {
     }
   }
 
-  // Natural language castling evaluation ("should I castle?", "what if I castle kingside?")
-  if (!matchedLegalMove && /\bcastl(e|ing)\b/i.test(lower)) {
-    const wantQ = /\bqueen\s*-?\s*side\b/i.test(lower);
-    const castleSan = wantQ ? 'O-O-O' : 'O-O';
-    const legalCastle = engine.findLegalMove(castleSan) || engine.findLegalMove(wantQ ? 'O-O' : 'O-O-O');
-    if (legalCastle && (moveAskCue || /\bshould\s+i\s+castle\b/i.test(lower))) {
-      matchedLegalMove = legalCastle;
-      mentionedMoveToken = engine.moveToSan(legalCastle);
-    }
-  }
-
   // Decide between move_eval vs square_inspect when a bare square like "e5" matches a legal pawn move
   const isBareSquareToken = mentionedMoveToken && /^[a-h][1-8]$/.test(mentionedMoveToken);
   if (matchedLegalMove && !(isBareSquareToken && squareInspectCue && !moveAskCue)) {
@@ -1636,41 +1912,69 @@ function parseCoachQuestion(question, engine) {
     return { intent: 'move_eval', move: null, token: mentionedMoveToken, square: mentionedSquare };
   }
 
-  if (/\b(threat|threats|threatening|danger|hanging|undefended|blunder|watch\s+out|in\s+trouble|under\s+attack|trap|mate\s+threat|attacking\s+me)\b/i.test(lower)) {
+  // 7. Tactics, checkmates, forks, pins, sacrifices
+  if (/\b(tactic|tactics|tactical|fork|forks|pin|pins|pinned|skewer|discovered|checkmate|mate\s+in|can\s+i\s+mate|is\s+there\s+a\s+mate|sacrifice|sac|combination|combo|winning\s+move|free\s+piece)\b/i.test(lower)) {
+    return { intent: 'tactics' };
+  }
+
+  // 8. Opponent threats & danger
+  if (/\b(threat|threats|threatening|danger|hanging|undefended|watch\s+out|under\s+attack|trap|mate\s+threat|attacking\s+me|what\s+is\s+(?:black|white|opponent|the\s+bot|bot|ai)\s+(?:planning|threatening|trying))\b/i.test(lower)) {
     return { intent: 'threats' };
   }
 
-  if (/\b(what\s+should\s+i\s+do|best\s+move|best\s+plan|my\s+plan|plan|advice|recommend|suggest|next\s+move|how\s+do\s+i\s+win|strategy|what\s+now|stuck|help\s+me\s+find|idea|ideas)\b/i.test(lower)) {
+  // 9. Defense / survival
+  if (/\b(how\s+do\s+i\s+defend|how\s+to\s+defend|defend|defensive|protect|save\s+my|survive|stop\s+the\s+threat|in\s+trouble|under\s+pressure)\b/i.test(lower)) {
+    return { intent: 'defense' };
+  }
+
+  // 10. Attacking plans / targets
+  if (/\b(how\s+do\s+i\s+attack|how\s+to\s+attack|attack|attacking|aggressiv|push\s+forward|breakthrough|target|targets|weakness|weaknesses|exploit|counterplay)\b/i.test(lower)) {
+    return { intent: 'attack' };
+  }
+
+  // 11. Piece development & activity
+  if (/\b(develop|development|undeveloped|where\s+should\s+my\s+pieces\s+go|piece\s+activity|active\s+pieces|worst\s+piece|inactive|coordinate|activate)\b/i.test(lower)) {
+    return { intent: 'development' };
+  }
+
+  // 12. Best plan / next move / hint
+  if (/\b(what\s+should\s+i\s+do|how\s+should\s+i\s+play|what\s+do\s+i\s+do|best\s+move|best\s+plan|my\s+plan|plan|advice|recommend|suggest|next\s+move|which\s+move|what\s+move|how\s+do\s+i\s+win|strategy|what\s+now|stuck|help\s+me\s+find|idea|ideas|hint|give\s+me\s+a\s+hint)\b/i.test(lower) || /^(?:help|help\s+me)[!?.]*$/i.test(lower)) {
     return { intent: 'plan' };
   }
 
+  // 13. Opening / theory
   if (/\b(opening|eco|theory|book|variation|gambit|defense|defence)\b/i.test(lower)) {
     return { intent: 'opening' };
   }
 
-  if (/\b(king|castle|castling|pawn\s+shield|back\s+rank)\b/i.test(lower)) {
+  // 14. King safety / castling (now matches "castled" too!)
+  if (/\b(king|castl(?:e|ed|ing)|pawn\s+shield|back\s+rank)\b/i.test(lower)) {
     return { intent: 'king_safety' };
   }
 
+  // 15. Pawn structure / center
   if (/\b(pawn|pawns|structure|passed|isolated|doubled|center|centre|space)\b/i.test(lower)) {
     return { intent: 'pawns' };
   }
 
+  // 16. Trades & endgame
   if (/\b(trade|trades|trading|exchange|simplify|endgame|promote|promotion)\b/i.test(lower)) {
     return { intent: 'trades_endgame' };
   }
 
+  // 17. Specific piece type inspection
   const pieceMatch = lower.match(/\b(queen|rook|bishop|knight)s?\b/);
   if (pieceMatch) {
     const map = { queen: QUEEN, rook: ROOK, bishop: BISHOP, knight: KNIGHT };
     return { intent: 'piece_type', pieceType: map[pieceMatch[1]] };
   }
 
-  if (/\b(explain|board|position|who'?s\s+winning|who\s+is\s+winning|winning|losing|ahead|better|score|eval|evaluate|status|summary|overview|material|going\s+on|happening|analyze|analyse)\b/i.test(lower)) {
+  // 18. Explicit board overview / evaluation
+  if (/\b(explain\s+(?:this\s+|the\s+)?board|board\s+overview|who'?s\s+winning|who\s+is\s+winning|am\s+i\s+winning|winning|losing|ahead|better|score|eval|evaluate|status|summary|overview|material|going\s+on|happening|analyze|analyse|explain\s+this\s+position|why\s+is\s+this\s+position)\b/i.test(lower)) {
     return { intent: 'explain_board' };
   }
 
-  return { intent: 'general' };
+  return { intent: 'unknown', raw };
 }
 
 function answerGameOver(engine, perspectiveColor, status) {
@@ -1998,9 +2302,70 @@ function answerMoveEval(engine, perspectiveColor, parsed) {
   if (!parsed.move) {
     const turnStr = colorName(engine.turn);
     const legalMoves = engine.generateLegalMoves();
-    const hintBullets = [
+    const moves = [];
+    const arrows = [];
+    const hintBullets = [];
+
+    if (parsed.requestedCastleSide) {
+      const side = parsed.requestedCastleSide;
+      const myKing = analyzeKingSafety(engine, engine.turn);
+      const hasRight = side === 'queenside' ? myKing.canCastleQ : myKing.canCastleK;
+      const otherSan = side === 'queenside' ? 'O-O' : 'O-O-O';
+      const otherLabel = side === 'queenside' ? 'kingside' : 'queenside';
+      const otherMove = engine.findLegalMove(otherSan);
+
+      if (engine.isInCheck(engine.turn)) {
+        hintBullets.push(`You cannot castle ${side} while your king is in check.`);
+      } else if (!hasRight) {
+        hintBullets.push(`${turnStr} no longer has ${side} castling rights (the king or ${side} rook has already moved or been captured).`);
+      } else {
+        const homeRow = engine.turn === WHITE ? 7 : 0;
+        const betweenCols = side === 'queenside' ? [1, 2, 3] : [5, 6];
+        const blockers = [];
+        for (const col of betweenCols) {
+          const sq = (homeRow << 3) | col;
+          const p = engine.board[sq];
+          if (p) blockers.push(`${PIECE_NAMES[p.type]} on ${squareToAlgebraic(sq)}`);
+        }
+        if (blockers.length > 0) {
+          hintBullets.push(`Pieces are still in the way for ${side} castling: clear ${blockers.join(', ')} first.`);
+        } else {
+          hintBullets.push(`Your king would pass through or land on an attacked square if castling ${side}.`);
+        }
+      }
+
+      if (otherMove) {
+        const ev = evaluateMove(engine, otherMove, { depth: 2, timeLimitMs: 80, quiescenceDepth: 3 });
+        hintBullets.push(`However, ${otherLabel} castling (${otherSan}) IS legal right now.`);
+        arrows.push({ from: otherMove.from, to: otherMove.to, type: 'alt' });
+        moves.push({
+          san: otherSan,
+          uci: moveToUci(otherMove),
+          from: otherMove.from,
+          to: otherMove.to,
+          evalText: ev ? formatEval(ev.scoreWhite) : '',
+          label: `Castle ${otherLabel}`,
+          arrowType: 'alt',
+          reason: describeConcreteMoveIdea(engine, otherMove, { includeVerb: true })
+        });
+      }
+
+      return {
+        intent: 'move_eval',
+        tag: `Castling · ${token}`,
+        tone: 'amber',
+        headline: `Castling ${side} (${token}) isn’t legal right now.`,
+        bullets: hintBullets,
+        moves,
+        arrows,
+        highlights: [{ square: engine.kingSquares[engine.turn], kind: 'focus' }],
+        followUpSuggestions: otherMove ? [`What if I play ${otherSan}?`, 'How is my king safety?'] : ['How is my king safety?', 'What is my best plan?']
+      };
+    }
+
+    hintBullets.push(
       `It is currently ${turnStr}'s turn, and "${token}" is not a legal move in this position.`
-    ];
+    );
 
     // If user typed a square like "e5" that has a piece or can be reached, give helpful suggestions
     if (parsed.square >= 0) {
@@ -2012,8 +2377,17 @@ function answerMoveEval(engine, perspectiveColor, parsed) {
       } else {
         hintBullets.push(`No ${turnStr} piece can legally move to ${targetAlg} on this turn.`);
       }
+    } else if (parsed.requestedPieceType) {
+      const pName = PIECE_NAMES[parsed.requestedPieceType];
+      const pieceMoves = legalMoves.filter(m => m.piece.type === parsed.requestedPieceType);
+      if (pieceMoves.length > 0) {
+        const sans = pieceMoves.slice(0, 5).map(m => engine.moveToSan(m, legalMoves));
+        hintBullets.push(`Legal ${pName} moves right now: ${sans.join(', ')}.`);
+      } else {
+        hintBullets.push(`None of your ${pName}s have a legal move on this turn.`);
+      }
     } else {
-      hintBullets.push('Try standard notation like "Nf3", "Bxe5", "O-O", or "e4", or ask "What is my best plan?"');
+      hintBullets.push('Try notation like "Nf3", "Bxe5", "O-O", or natural phrasing like "knight to c3".');
     }
 
     return {
@@ -2025,7 +2399,7 @@ function answerMoveEval(engine, perspectiveColor, parsed) {
       moves: [],
       arrows: [],
       highlights: parsed.square >= 0 ? [{ square: parsed.square, kind: 'focus' }] : [],
-      followUpSuggestions: ['My plan', 'Explain board']
+      followUpSuggestions: ['What is my best plan?', 'Explain this board']
     };
   }
 
@@ -2568,19 +2942,734 @@ function answerPieceType(engine, perspectiveColor, pieceType) {
   };
 }
 
+function answerConceptHelp(engine, perspectiveColor, conceptKey) {
+  const entry = CHESS_CONCEPTS[conceptKey];
+  if (!entry) {
+    return answerUnknownFallback(engine, perspectiveColor, conceptKey);
+  }
+
+  const opp = oppositeColor(perspectiveColor);
+  const bullets = [entry.summary, `Practical tip: ${entry.tip}`];
+  const highlights = [];
+
+  // Tie the concept directly to the live board when applicable
+  if (conceptKey === 'pin') {
+    const myPins = findActivePins(engine, perspectiveColor);
+    const oppPins = findActivePins(engine, opp);
+    if (myPins.length > 0) {
+      const p = myPins[0];
+      bullets.push(`On your board right now: your ${getPieceSquareLabel(p.pinner, p.pinnerSq)} pins ${colorName(opp)}'s ${getPieceSquareLabel(p.pinned.piece, p.pinned.square)} to the ${PIECE_NAMES[p.behind.piece.type]}.`);
+      highlights.push({ square: p.pinned.square, kind: 'good' });
+    } else if (oppPins.length > 0) {
+      const p = oppPins[0];
+      bullets.push(`On your board right now: ${colorName(opp)}'s ${getPieceSquareLabel(p.pinner, p.pinnerSq)} pins your ${getPieceSquareLabel(p.pinned.piece, p.pinned.square)} to your ${PIECE_NAMES[p.behind.piece.type]}.`);
+      highlights.push({ square: p.pinned.square, kind: 'danger' });
+    }
+  } else if (conceptKey === 'passed pawn') {
+    const myPawns = analyzePawnStructure(engine, perspectiveColor);
+    if (myPawns.passed.length > 0) {
+      bullets.push(`On your board right now: you have a passed pawn on ${myPawns.passed.join(', ')}.`);
+      highlights.push({ square: algebraicToSquare(myPawns.passed[0]), kind: 'good' });
+    }
+  } else if (conceptKey === 'castling') {
+    const myKing = analyzeKingSafety(engine, perspectiveColor);
+    bullets.push(`In your game: ${myKing.summary}.`);
+    highlights.push({ square: myKing.ksq, kind: myKing.exposed ? 'danger' : 'focus' });
+  } else if (conceptKey === 'en passant' && engine.epSquare >= 0) {
+    bullets.push(`Right now an en passant target square is active on ${squareToAlgebraic(engine.epSquare)}!`);
+    highlights.push({ square: engine.epSquare, kind: 'focus' });
+  }
+
+  return {
+    intent: 'concept_help',
+    tag: `Concept · ${entry.name}`,
+    tone: 'indigo',
+    headline: `${entry.name} in chess`,
+    bullets,
+    moves: [],
+    arrows: [],
+    highlights,
+    followUpSuggestions: ['Are there any tactics?', 'What is my best plan?', 'Explain this board']
+  };
+}
+
+function answerMyLastMove(engine, perspectiveColor, lastCoachAnalysis) {
+  if (engine.history.length === 0) {
+    return {
+      intent: 'my_last_move',
+      tag: 'Your Last Move',
+      tone: 'neutral',
+      headline: 'You haven’t made a move yet.',
+      bullets: ['Play your opening move or ask "What is my best plan?" for recommendations.'],
+      moves: [],
+      arrows: [],
+      highlights: [],
+      followUpSuggestions: ['What is my best plan?', 'Explain this board']
+    };
+  }
+
+  // Find the player's most recent move in history (even if the AI already replied after it)
+  let playerRecIndex = -1;
+  for (let i = engine.history.length - 1; i >= 0; i--) {
+    if (engine.history[i].color === perspectiveColor) {
+      playerRecIndex = i;
+      break;
+    }
+  }
+
+  if (playerRecIndex === -1) {
+    return answerLastMove(engine, perspectiveColor, lastCoachAnalysis);
+  }
+
+  const rec = engine.history[playerRecIndex];
+  const moveNum = Math.ceil((playerRecIndex + 1) / 2);
+  const moveLabel = rec.color === WHITE ? `${moveNum}. ${rec.san}` : `${moveNum}... ${rec.san}`;
+
+  let analysis = null;
+  if (
+    lastCoachAnalysis &&
+    lastCoachAnalysis.playedUci === rec.uci &&
+    lastCoachAnalysis.color === rec.color
+  ) {
+    analysis = lastCoachAnalysis;
+  } else {
+    const beforeEng = new ChessEngine(rec.fenBefore);
+    const legalRecMove = beforeEng.findLegalMove(rec.uci);
+    if (legalRecMove) {
+      analysis = analyzePlayerMove(beforeEng, legalRecMove, { depth: 3, timeLimitMs: 180 });
+    }
+  }
+
+  const bullets = [];
+  const highlights = [{ square: rec.move.to, kind: 'focus' }];
+  const arrows = [{ from: rec.move.from, to: rec.move.to, type: 'alt' }];
+  const moves = [];
+  let tone = 'indigo';
+  let headline = `Reviewing your move ${moveLabel}.`;
+
+  if (analysis) {
+    tone = analysis.meta.tone === 'green' ? 'emerald' : analysis.meta.tone;
+    const cpNote = analysis.cpLoss > 20 ? ` (-${(analysis.cpLoss / 100).toFixed(1)} vs. best)` : '';
+    headline = `Your move ${moveLabel} was rated ${analysis.meta.label}${cpNote}.`;
+    bullets.push(analysis.explanation);
+
+    if (analysis.cpLoss >= 60 && analysis.bestSan && analysis.bestUci !== analysis.playedUci) {
+      const bestAlt = (analysis.alternatives || []).find(a => a.uci === analysis.bestUci);
+      bullets.push(
+        `What you missed: ${analysis.bestSan}${bestAlt && bestAlt.reason ? ` — ${bestAlt.reason.charAt(0).toLowerCase() + bestAlt.reason.slice(1)}` : ' was stronger in that position.'}`
+      );
+      if (analysis.bestMove) {
+        arrows.push({ from: analysis.bestMove.from, to: analysis.bestMove.to, type: 'best' });
+      }
+      highlights[0].kind = analysis.cpLoss >= 180 ? 'danger' : 'focus';
+    } else if (analysis.cpLoss <= 25) {
+      bullets.push('You didn’t miss a better tactic on that move—solid choice.');
+      highlights[0].kind = 'good';
+    }
+  } else {
+    bullets.push(`You played ${moveLabel}.`);
+  }
+
+  // If the opponent has already replied since your move, mention their reply and your best next move
+  if (playerRecIndex < engine.history.length - 1) {
+    const oppRec = engine.history[engine.history.length - 1];
+    bullets.push(`${colorName(oppRec.color)} replied with ${oppRec.san}.`);
+    if (!engine.getGameStatus().over && engine.turn === perspectiveColor) {
+      const { candidates } = getTopCandidates(engine, { depth: 3, timeLimitMs: 150, maxCount: 2 });
+      if (candidates.length > 0) {
+        bullets.push(`Best move from here: ${candidates[0].san} — ${candidates[0].reason.charAt(0).toLowerCase() + candidates[0].reason.slice(1)}`);
+        moves.push(...candidates);
+      }
+    }
+  }
+
+  return {
+    intent: 'my_last_move',
+    tag: `Your Move · ${rec.san}`,
+    tone,
+    headline,
+    bullets,
+    moves,
+    arrows,
+    highlights,
+    followUpSuggestions: ['What is my best plan?', 'What is my opponent threatening?']
+  };
+}
+
+function buildShortPv(engine, firstMove, maxPlies = 3) {
+  const sim = engine.clone();
+  const sans = [];
+  const m0 = sim.findLegalMove(firstMove);
+  if (!m0) return sans;
+
+  sans.push(sim.moveToSan(m0));
+  sim.makeMove(m0);
+
+  for (let ply = 1; ply < maxPlies; ply++) {
+    if (sim.getGameStatus().over) break;
+    const s = searchBestMove(sim, {
+      depth: 2,
+      timeLimitMs: 70,
+      quiescenceDepth: 2,
+      useBook: false,
+      noiseCp: 0,
+      suboptimalChance: 0
+    });
+    if (!s || !s.move) break;
+    sans.push(sim.moveToSan(s.move));
+    sim.makeMove(s.move);
+  }
+  return sans;
+}
+
+function answerFollowup(engine, perspectiveColor, parsed) {
+  const status = engine.getGameStatus();
+  if (status.over) return answerGameOver(engine, perspectiveColor, status);
+
+  const prev = parsed.previousAnswer;
+  const prevMoves = Array.isArray(prev && prev.moves) ? prev.moves : [];
+
+  // Resolve a relevant move from the previous answer that is still legal right now
+  let focusItem = null;
+  if (parsed.mode === 'alternative' && prevMoves.length >= 2) {
+    focusItem = prevMoves[1];
+  } else if (prevMoves.length >= 1) {
+    focusItem = prevMoves[0];
+  }
+
+  const legalFocus = focusItem ? engine.findLegalMove(focusItem.uci || focusItem.san) : null;
+  if (legalFocus) {
+    const san = engine.moveToSan(legalFocus);
+    const after = engine.clone();
+    after.makeMove(legalFocus);
+
+    const bullets = [];
+    const arrows = [{ from: legalFocus.from, to: legalFocus.to, type: 'best' }];
+    const highlights = [{ square: legalFocus.to, kind: 'good' }];
+    const moves = [
+      {
+        san,
+        uci: moveToUci(legalFocus),
+        from: legalFocus.from,
+        to: legalFocus.to,
+        evalText: focusItem.evalText || '',
+        label: parsed.mode === 'alternative' ? 'Alternative' : 'Focus move',
+        arrowType: 'best',
+        reason: describeConcreteMoveIdea(engine, legalFocus, { includeVerb: true })
+      }
+    ];
+
+    bullets.push(`Why ${san} works: ${describeConcreteMoveIdea(engine, legalFocus, { includeVerb: true })}`);
+
+    // If user asked "what if they take?", check legal captures on the destination square first
+    if (parsed.mode === 'continuation' && !after.getGameStatus().over) {
+      const oppCaptures = after.generateLegalMoves().filter(m => m.to === legalFocus.to && m.captured);
+      if (oppCaptures.length > 0) {
+        const cap = oppCaptures[0];
+        const capSan = after.moveToSan(cap);
+        const afterCap = after.clone();
+        afterCap.makeMove(cap);
+        const reply = !afterCap.getGameStatus().over
+          ? searchBestMove(afterCap, { depth: 2, timeLimitMs: 110, quiescenceDepth: 3, useBook: false, noiseCp: 0, suboptimalChance: 0 })
+          : null;
+        if (reply && reply.move) {
+          const replySan = afterCap.moveToSan(reply.move);
+          const replyIdea = describeConcreteMoveIdea(afterCap, reply.move, { includeVerb: false });
+          bullets.push(`If ${colorName(after.turn)} captures with ${capSan}, you reply ${replySan} (${formatEval(reply.scoreWhite)}), which ${replyIdea}.`);
+          arrows.push({ from: cap.from, to: cap.to, type: 'threat' });
+        } else {
+          bullets.push(`If ${colorName(after.turn)} takes with ${capSan}, check your recaptures on ${squareToAlgebraic(legalFocus.to)}.`);
+        }
+      } else {
+        bullets.push(`${colorName(after.turn)} cannot even capture on ${squareToAlgebraic(legalFocus.to)} immediately.`);
+      }
+    }
+
+    const pv = buildShortPv(engine, legalFocus, 3);
+    if (pv.length >= 2) {
+      bullets.push(`Expected continuation: ${pv.join(' → ')}.`);
+    }
+
+    if (prevMoves.length >= 2 && parsed.mode !== 'alternative') {
+      const alt = prevMoves[1];
+      bullets.push(`Alternative option: ${alt.san}${alt.evalText ? ` (${alt.evalText})` : ''} if you prefer a different structure.`);
+    }
+
+    return {
+      intent: 'followup',
+      tag: `Follow-Up · ${san}`,
+      tone: 'cyan',
+      headline: parsed.mode === 'alternative'
+        ? `Looking closer at the alternative ${san}:`
+        : `Deeper look at ${san}:`,
+      bullets,
+      moves,
+      arrows,
+      highlights,
+      followUpSuggestions: prevMoves.length >= 2 && parsed.mode !== 'alternative'
+        ? ['What about the other option?', 'What is my opponent threatening?']
+        : ['What is my opponent threatening?', 'Explain this board']
+    };
+  }
+
+  // Otherwise, compute top candidates and explain the concrete continuation
+  const { candidates } = getTopCandidates(engine, { depth: 3, timeLimitMs: 180, maxCount: 2 });
+  if (candidates.length > 0) {
+    const pv = buildShortPv(engine, candidates[0].move, 3);
+    return {
+      intent: 'followup',
+      tag: 'Follow-Up',
+      tone: 'cyan',
+      headline: `Concrete continuation from this position: ${candidates[0].san}.`,
+      bullets: [
+        `${candidates[0].san} (${candidates[0].evalText}): ${candidates[0].reason}`,
+        pv.length >= 2 ? `Likely next moves: ${pv.join(' → ')}.` : 'Hover the move pill below to preview it on the board.'
+      ],
+      moves: candidates,
+      arrows: [{ from: candidates[0].from, to: candidates[0].to, type: 'best' }],
+      highlights: [],
+      followUpSuggestions: ['What is my opponent threatening?', 'Are there any tactics?']
+    };
+  }
+
+  return answerPlanAndAdvice(engine, perspectiveColor);
+}
+
+function answerTactics(engine, perspectiveColor) {
+  const status = engine.getGameStatus();
+  if (status.over) return answerGameOver(engine, perspectiveColor, status);
+
+  const opp = oppositeColor(perspectiveColor);
+  const oppName = colorName(opp);
+  const bullets = [];
+  const moves = [];
+  const arrows = [];
+  const highlights = [];
+  let tone = 'cyan';
+  let headline = 'No immediate forced tactic — build pressure first.';
+
+  const legalMoves = engine.turn === perspectiveColor ? engine.generateLegalMoves() : [];
+  let mateMove = null;
+  let forkMove = null;
+  let pinMove = null;
+  let winningCap = null;
+
+  for (const m of legalMoves) {
+    const after = engine.clone();
+    after.makeMoveInternal(m);
+    const st = after.getGameStatus();
+    if (st.over && st.reason === 'checkmate') {
+      mateMove = m;
+      break;
+    }
+    if (!forkMove) {
+      const fTargets = detectForkTargets(after, m.to, perspectiveColor);
+      if (fTargets.length >= 2) {
+        // Ensure the forking piece isn't immediately hanging for nothing unless it's a check/capture
+        const ev = evaluateMove(engine, m, { depth: 2, timeLimitMs: 45, quiescenceDepth: 2 });
+        const baseW = evaluatePosition(engine);
+        const baseMe = perspectiveColor === WHITE ? baseW : -baseW;
+        if (ev && ev.score >= baseMe + 80) {
+          forkMove = { move: m, targets: fTargets, ev };
+        }
+      }
+    }
+    if (!pinMove && (m.piece.type === BISHOP || m.piece.type === ROOK || m.piece.type === QUEEN)) {
+      const pin = detectPinByMovedPiece(after, m.to, perspectiveColor);
+      if (pin && PIECE_VALUES[pin.behind.piece.type] > PIECE_VALUES[pin.pinned.piece.type]) {
+        const ev = evaluateMove(engine, m, { depth: 2, timeLimitMs: 40, quiescenceDepth: 2 });
+        const baseW = evaluatePosition(engine);
+        const baseMe = perspectiveColor === WHITE ? baseW : -baseW;
+        if (ev && ev.score >= baseMe - 20) {
+          pinMove = { move: m, pin, ev };
+        }
+      }
+    }
+    if (!winningCap && m.captured) {
+      const capVal = PIECE_VALUES[m.captured.type];
+      const moverVal = PIECE_VALUES[m.piece.type];
+      const undefended = engine.getAttackers(m.to, opp).length === 0;
+      if (undefended || capVal > moverVal) {
+        const ev = evaluateMove(engine, m, { depth: 2, timeLimitMs: 40, quiescenceDepth: 2 });
+        const baseW = evaluatePosition(engine);
+        const baseMe = perspectiveColor === WHITE ? baseW : -baseW;
+        if (ev && ev.score >= baseMe + 70) {
+          winningCap = { move: m, ev };
+        }
+      }
+    }
+  }
+
+  if (mateMove) {
+    const san = engine.moveToSan(mateMove);
+    tone = 'emerald';
+    headline = `Checkmate in 1 is available: ${san}!`;
+    bullets.push(`${san} delivers immediate checkmate on ${squareToAlgebraic(mateMove.to)}.`);
+    arrows.push({ from: mateMove.from, to: mateMove.to, type: 'best' });
+    highlights.push({ square: mateMove.to, kind: 'good' });
+    moves.push({
+      san,
+      uci: moveToUci(mateMove),
+      from: mateMove.from,
+      to: mateMove.to,
+      evalText: 'Mate!',
+      label: 'Checkmate',
+      arrowType: 'best',
+      reason: 'Delivers immediate checkmate.'
+    });
+  } else {
+    const { search, candidates } = getTopCandidates(engine, { depth: 3, timeLimitMs: 200, maxCount: 2 });
+    const scoreMe = search ? (perspectiveColor === WHITE ? search.scoreWhite : -search.scoreWhite) : 0;
+
+    if (engine.turn === perspectiveColor && scoreMe >= MATE_THRESHOLD && candidates.length > 0) {
+      tone = 'emerald';
+      headline = `Forced checkmate sequence starting with ${candidates[0].san}!`;
+      bullets.push(`Start with ${candidates[0].san} (${candidates[0].evalText}) — ${candidates[0].reason.charAt(0).toLowerCase() + candidates[0].reason.slice(1)}`);
+      arrows.push({ from: candidates[0].from, to: candidates[0].to, type: 'best' });
+      moves.push(...candidates);
+    }
+
+    if (forkMove) {
+      const san = engine.moveToSan(forkMove.move);
+      const tNames = forkMove.targets.slice(0, 2).map(t => getPieceSquareLabel(t.piece, t.square)).join(' and ');
+      tone = 'emerald';
+      if (headline.startsWith('No immediate')) headline = `Tactical fork available: ${san}!`;
+      bullets.push(`Fork idea: ${san} attacks ${oppName}'s ${tNames} simultaneously.`);
+      arrows.push({ from: forkMove.move.from, to: forkMove.move.to, type: 'best' });
+      highlights.push({ square: forkMove.move.to, kind: 'good' });
+      if (!moves.some(m => m.san === san)) {
+        moves.push({
+          san,
+          uci: moveToUci(forkMove.move),
+          from: forkMove.move.from,
+          to: forkMove.move.to,
+          evalText: formatEval(forkMove.ev.scoreWhite),
+          label: 'Fork',
+          arrowType: 'best',
+          reason: `Forks ${oppName}'s ${tNames}.`
+        });
+      }
+    }
+
+    if (winningCap) {
+      const san = engine.moveToSan(winningCap.move);
+      tone = 'emerald';
+      if (headline.startsWith('No immediate')) headline = `Winning material capture available: ${san}.`;
+      bullets.push(`Material win: ${san} captures ${oppName}'s ${getPieceSquareLabel(winningCap.move.captured, winningCap.move.to)}.`);
+      if (arrows.length === 0) arrows.push({ from: winningCap.move.from, to: winningCap.move.to, type: 'best' });
+      highlights.push({ square: winningCap.move.to, kind: 'good' });
+      if (!moves.some(m => m.san === san)) {
+        moves.push({
+          san,
+          uci: moveToUci(winningCap.move),
+          from: winningCap.move.from,
+          to: winningCap.move.to,
+          evalText: formatEval(winningCap.ev.scoreWhite),
+          label: 'Material win',
+          arrowType: 'best',
+          reason: describeConcreteMoveIdea(engine, winningCap.move, { includeVerb: true })
+        });
+      }
+    }
+
+    if (pinMove) {
+      const san = engine.moveToSan(pinMove.move);
+      if (headline.startsWith('No immediate')) headline = `Pinning motif available: ${san}.`;
+      bullets.push(`Pin idea: ${san} pins ${oppName}'s ${getPieceSquareLabel(pinMove.pin.pinned.piece, pinMove.pin.pinned.square)} to the ${PIECE_NAMES[pinMove.pin.behind.piece.type]}.`);
+      highlights.push({ square: pinMove.pin.pinned.square, kind: 'focus' });
+      if (!moves.some(m => m.san === san)) {
+        moves.push({
+          san,
+          uci: moveToUci(pinMove.move),
+          from: pinMove.move.from,
+          to: pinMove.move.to,
+          evalText: formatEval(pinMove.ev.scoreWhite),
+          label: 'Pin',
+          arrowType: 'alt',
+          reason: describeConcreteMoveIdea(engine, pinMove.move, { includeVerb: true })
+        });
+      }
+    }
+
+    const oppHanging = findHangingPieces(engine, opp);
+    if (oppHanging.length > 0 && !winningCap) {
+      const h = oppHanging[0];
+      bullets.push(`Target on the board: ${oppName}'s ${getPieceSquareLabel(h.piece, h.square)} is ${h.undefended ? 'undefended' : 'vulnerable'}.`);
+      highlights.push({ square: h.square, kind: 'good' });
+    }
+
+    const activePins = findActivePins(engine, perspectiveColor);
+    if (activePins.length > 0) {
+      const p = activePins[0];
+      bullets.push(`Active pin: your ${getPieceSquareLabel(p.pinner, p.pinnerSq)} already pins ${oppName}'s ${getPieceSquareLabel(p.pinned.piece, p.pinned.square)} — try adding another attacker to it.`);
+    }
+
+    if (bullets.length === 0) {
+      bullets.push('There is no forced checkmate, fork, or free material capture on this turn.');
+      if (candidates.length > 0) {
+        bullets.push(`Instead, build tension with ${candidates[0].san} (${candidates[0].evalText}) — ${candidates[0].reason.charAt(0).toLowerCase() + candidates[0].reason.slice(1)}`);
+        moves.push(candidates[0]);
+        arrows.push({ from: candidates[0].from, to: candidates[0].to, type: 'alt' });
+      }
+      bullets.push('Check opponent threats too before committing to an attack.');
+    }
+  }
+
+  return {
+    intent: 'tactics',
+    tag: 'Tactics Scan',
+    tone,
+    headline,
+    bullets,
+    moves,
+    arrows,
+    highlights,
+    followUpSuggestions: ['What is my opponent threatening?', 'What is my best plan?']
+  };
+}
+
+function answerAttack(engine, perspectiveColor) {
+  const status = engine.getGameStatus();
+  if (status.over) return answerGameOver(engine, perspectiveColor, status);
+
+  const opp = oppositeColor(perspectiveColor);
+  const oppName = colorName(opp);
+  const oppKing = analyzeKingSafety(engine, opp);
+  const oppHanging = findHangingPieces(engine, opp);
+  const oppPawns = analyzePawnStructure(engine, opp);
+  const { candidates } = getTopCandidates(engine, { depth: 3, timeLimitMs: 190, maxCount: 2 });
+
+  const bullets = [];
+  const highlights = [];
+  const arrows = [];
+  let tone = 'cyan';
+  let headline = `How to build an attack against ${oppName}:`;
+
+  if (oppHanging.length > 0) {
+    const h = oppHanging[0];
+    tone = 'emerald';
+    headline = `Immediate target: pressure ${oppName}'s ${getPieceSquareLabel(h.piece, h.square)}.`;
+    bullets.push(`${oppName}'s ${getPieceSquareLabel(h.piece, h.square)} is ${h.undefended ? 'undefended' : 'under pressure'} — look for forcing moves that hit it.`);
+    highlights.push({ square: h.square, kind: 'good' });
+  } else if (oppKing.exposed) {
+    tone = 'emerald';
+    headline = `Target ${oppName}'s exposed king on ${oppKing.alg}!`;
+    bullets.push(`${oppKing.summary} — open central files or diagonals aiming at ${oppKing.alg} and bring another attacker into the fight.`);
+    highlights.push({ square: oppKing.ksq, kind: 'focus' });
+  } else {
+    bullets.push(`${oppName}'s king on ${oppKing.alg} is currently sheltered, so start by improving piece activity and creating weaknesses rather than launching a premature sacrifice.`);
+  }
+
+  const weakFiles = [...new Set([...oppPawns.isolatedFiles, ...oppPawns.doubledFiles])];
+  if (weakFiles.length > 0) {
+    bullets.push(`Structural target: ${oppName} has weak pawns on the ${weakFiles.join(', ')}-file(s) you can attack with rooks and minor pieces.`);
+  }
+
+  if (candidates.length > 0) {
+    const top = candidates[0];
+    bullets.push(`Best proactive move: ${top.san} (${top.evalText}) — ${top.reason.charAt(0).toLowerCase() + top.reason.slice(1)}`);
+    arrows.push({ from: top.from, to: top.to, type: 'best' });
+  }
+
+  return {
+    intent: 'attack',
+    tag: 'Attack Plan',
+    tone,
+    headline,
+    bullets,
+    moves: candidates,
+    arrows,
+    highlights,
+    followUpSuggestions: ['Are there any tactics?', 'What is my opponent threatening?']
+  };
+}
+
+function answerDefense(engine, perspectiveColor) {
+  const status = engine.getGameStatus();
+  if (status.over) return answerGameOver(engine, perspectiveColor, status);
+
+  const opp = oppositeColor(perspectiveColor);
+  const threats = detectOpponentThreats(engine, perspectiveColor);
+  const { candidates } = getTopCandidates(engine, { depth: 3, timeLimitMs: 190, maxCount: 2 });
+  const bullets = [];
+  const highlights = [];
+  const arrows = [];
+  const moves = [];
+  let tone = 'emerald';
+  let headline = 'Your position is stable — no urgent defensive emergency.';
+
+  if (engine.isInCheck(perspectiveColor)) {
+    tone = 'crimson';
+    headline = `Defend your king on ${squareToAlgebraic(engine.kingSquares[perspectiveColor])} first!`;
+    highlights.push({ square: engine.kingSquares[perspectiveColor], kind: 'danger' });
+  } else if (threats.tacticalThreat) {
+    tone = threats.tacticalThreat.isMate ? 'crimson' : 'amber';
+    headline = `Priority defense: stop ${colorName(opp)}'s ${threats.tacticalThreat.san}.`;
+    bullets.push(`Main danger: ${colorName(opp)} threatens ${threats.tacticalThreat.san}, which ${threats.tacticalThreat.description}.`);
+    arrows.push({ from: threats.tacticalThreat.from, to: threats.tacticalThreat.to, type: 'threat' });
+    highlights.push({ square: threats.tacticalThreat.to, kind: 'danger' });
+  } else if (threats.hanging.length > 0) {
+    const h = threats.hanging[0];
+    tone = 'amber';
+    headline = `Protect or relocate your ${getPieceSquareLabel(h.piece, h.square)}.`;
+    bullets.push(`Your ${getPieceSquareLabel(h.piece, h.square)} is ${h.undefended ? 'undefended' : 'outnumbered'}.`);
+    highlights.push({ square: h.square, kind: 'danger' });
+  } else {
+    bullets.push('None of your pieces are hanging right now and there is no immediate winning tactic against you.');
+  }
+
+  if (candidates.length > 0 && engine.turn === perspectiveColor) {
+    const top = candidates[0];
+    bullets.push(`Best defensive/consolidating move: ${top.san} (${top.evalText}) — ${top.reason.charAt(0).toLowerCase() + top.reason.slice(1)}`);
+    arrows.push({ from: top.from, to: top.to, type: 'best' });
+    moves.push(...candidates);
+  }
+
+  return {
+    intent: 'defense',
+    tag: 'Defense',
+    tone,
+    headline,
+    bullets,
+    moves,
+    arrows,
+    highlights,
+    followUpSuggestions: ['What is my opponent threatening?', 'How is my king safety?']
+  };
+}
+
+function answerDevelopment(engine, perspectiveColor) {
+  const status = engine.getGameStatus();
+  if (status.over) return answerGameOver(engine, perspectiveColor, status);
+
+  const backRow = perspectiveColor === WHITE ? 7 : 0;
+  const undeveloped = [];
+  const pieceMobility = [];
+
+  for (let sq = 0; sq < 64; sq++) {
+    const p = engine.board[sq];
+    if (!p || p.color !== perspectiveColor) continue;
+    if ((p.type === KNIGHT || p.type === BISHOP) && (sq >> 3) === backRow) {
+      undeveloped.push({ piece: p, square: sq });
+    }
+    if (p.type !== PAWN && p.type !== KING && engine.turn === perspectiveColor) {
+      const legalCount = engine.getLegalMovesForSquare(sq).length;
+      pieceMobility.push({ piece: p, square: sq, mobility: legalCount });
+    }
+  }
+
+  const myKing = analyzeKingSafety(engine, perspectiveColor);
+  const { candidates } = getTopCandidates(engine, { depth: 3, timeLimitMs: 180, maxCount: 2 });
+  const bullets = [];
+  const highlights = [];
+  const arrows = [];
+  let headline;
+
+  if (undeveloped.length > 0) {
+    const labels = undeveloped.map(u => getPieceSquareLabel(u.piece, u.square));
+    headline = `You still have ${undeveloped.length} undeveloped minor piece${undeveloped.length > 1 ? 's' : ''}: ${labels.join(', ')}.`;
+    bullets.push(`Bring ${labels.join(' and ')} off the back rank toward central squares before launching side attacks.`);
+    for (const u of undeveloped.slice(0, 2)) {
+      highlights.push({ square: u.square, kind: 'focus' });
+    }
+  } else {
+    headline = 'All of your minor pieces are developed!';
+    pieceMobility.sort((a, b) => a.mobility - b.mobility);
+    if (pieceMobility.length > 0) {
+      const worst = pieceMobility[0];
+      bullets.push(`Least active piece: your ${getPieceSquareLabel(worst.piece, worst.square)} currently has only ${worst.mobility} legal move${worst.mobility === 1 ? '' : 's'} — look to improve it.`);
+      highlights.push({ square: worst.square, kind: 'focus' });
+    }
+  }
+
+  if (myKing.uncastledCenter && (myKing.canCastleK || myKing.canCastleQ)) {
+    bullets.push('King coordination: castle soon so your rooks can connect on the back rank.');
+  }
+
+  if (candidates.length > 0) {
+    bullets.push(`Recommended activating move: ${candidates[0].san} (${candidates[0].evalText}) — ${candidates[0].reason.charAt(0).toLowerCase() + candidates[0].reason.slice(1)}`);
+    arrows.push({ from: candidates[0].from, to: candidates[0].to, type: 'best' });
+  }
+
+  return {
+    intent: 'development',
+    tag: 'Development',
+    tone: 'cyan',
+    headline,
+    bullets,
+    moves: candidates,
+    arrows,
+    highlights,
+    followUpSuggestions: ['How is my king safety?', 'What is my best plan?']
+  };
+}
+
+function answerUnknownFallback(engine, perspectiveColor, rawQuestion) {
+  const status = engine.getGameStatus();
+  if (status.over) return answerGameOver(engine, perspectiveColor, status);
+
+  const scoreWhite = evaluatePosition(engine);
+  const adv = describeAdvantage(scoreWhite, perspectiveColor);
+  const threats = detectOpponentThreats(engine, perspectiveColor);
+  const suggestions = [];
+
+  if (threats.tacticalThreat || threats.hanging.length > 0) {
+    suggestions.push('What is my opponent threatening?');
+  }
+  suggestions.push('What is my best plan?');
+  suggestions.push('Are there any tactics?');
+  if (engine.history.length > 0) {
+    suggestions.push('Explain the last move');
+  } else {
+    suggestions.push('Explain this board');
+  }
+
+  const trimmedQ = (rawQuestion || '').trim();
+  const shortQ = trimmedQ.length > 48 ? trimmedQ.slice(0, 45) + '…' : trimmedQ;
+
+  return {
+    intent: 'unknown',
+    tag: 'Offline Coach',
+    tone: 'neutral',
+    headline: `I didn’t recognize "${shortQ}" in offline mode — try a more specific chess question.`,
+    bullets: [
+      `Quick board pulse: ${adv.summary} (${colorName(engine.turn)} to move).`,
+      'You can ask about any move ("What if Nf3?", "Should I move my knight to c3?"), any square ("Is e5 safe?"), tactics, threats, your last move, development, or chess concepts ("What is a pin?").'
+    ],
+    moves: [],
+    arrows: [],
+    highlights: [],
+    followUpSuggestions: suggestions.slice(0, 3)
+  };
+}
+
 export function askCoach(engine, question, options = {}) {
   const perspectiveColor = options.perspectiveColor || engine.turn;
-  const parsed = parseCoachQuestion(question, engine);
+  const parsed = parseCoachQuestion(question, engine, options);
 
   switch (parsed.intent) {
+    case 'concept_help':
+      return answerConceptHelp(engine, perspectiveColor, parsed.conceptKey);
+    case 'followup':
+      return answerFollowup(engine, perspectiveColor, parsed);
+    case 'my_last_move':
+      return answerMyLastMove(engine, perspectiveColor, options.lastCoachAnalysis || null);
     case 'move_eval':
       return answerMoveEval(engine, perspectiveColor, parsed);
     case 'square_inspect':
       return answerSquareInspect(engine, perspectiveColor, parsed.square);
     case 'last_move':
       return answerLastMove(engine, perspectiveColor, options.lastCoachAnalysis || null);
+    case 'tactics':
+      return answerTactics(engine, perspectiveColor);
     case 'threats':
       return answerThreats(engine, perspectiveColor);
+    case 'defense':
+      return answerDefense(engine, perspectiveColor);
+    case 'attack':
+      return answerAttack(engine, perspectiveColor);
+    case 'development':
+      return answerDevelopment(engine, perspectiveColor);
     case 'plan':
       return answerPlanAndAdvice(engine, perspectiveColor);
     case 'opening':
@@ -2596,6 +3685,242 @@ export function askCoach(engine, question, options = {}) {
     case 'explain_board':
       return answerExplainBoard(engine, perspectiveColor);
     default:
-      return answerExplainBoard(engine, perspectiveColor, { isGeneralFallback: true });
+      return answerUnknownFallback(engine, perspectiveColor, parsed.raw || question);
   }
+}
+
+// ============================================================================
+// Hybrid AI Coach Context Builder & Response Validator (for /api/coach)
+// ============================================================================
+
+export function buildCoachBoardContext(engine, question, options = {}) {
+  const perspectiveColor = options.perspectiveColor || engine.turn;
+  const opp = oppositeColor(perspectiveColor);
+  const status = engine.getGameStatus();
+  const phase = getGamePhase(engine);
+  const uciHistory = engine.getUciHistory();
+  const isStandardStart = engine.initialFen === STARTING_FEN;
+  const opening = isStandardStart
+    ? identifyOpening(uciHistory)
+    : { eco: '', name: 'Custom Position', plan: '', inBook: false };
+
+  const { search, candidates } = status.over
+    ? { search: null, candidates: [] }
+    : getTopCandidates(engine, { depth: 3, timeLimitMs: 180, maxCount: 3 });
+
+  const scoreWhite = search ? search.scoreWhite : evaluatePosition(engine);
+  const adv = describeAdvantage(scoreWhite, perspectiveColor);
+  const { mat, notes } = countMaterialImbalances(engine);
+  const myKing = analyzeKingSafety(engine, perspectiveColor);
+  const oppKing = analyzeKingSafety(engine, opp);
+  const myPawns = analyzePawnStructure(engine, perspectiveColor);
+  const oppPawns = analyzePawnStructure(engine, opp);
+  const threats = status.over
+    ? { hanging: [], attackedCenterPawns: [], tacticalThreat: null, enemyPins: [] }
+    : detectOpponentThreats(engine, perspectiveColor);
+  const oppHanging = findHangingPieces(engine, opp);
+  const myPins = findActivePins(engine, perspectiveColor);
+
+  // Recent move list (last 16 plies) in readable PGN-like notation
+  const recentPlies = engine.history.slice(-16);
+  const startPlyIdx = engine.history.length - recentPlies.length;
+  const recentMoves = recentPlies.map((rec, idx) => {
+    const plyNum = startPlyIdx + idx + 1;
+    const moveNum = Math.ceil(plyNum / 2);
+    return rec.color === WHITE ? `${moveNum}. ${rec.san}` : `${moveNum}... ${rec.san}`;
+  });
+
+  const topCandidates = candidates.map((c) => ({
+    san: c.san,
+    uci: c.uci,
+    evalText: c.evalText,
+    reason: c.reason,
+    line: buildShortPv(engine, c.move, 3)
+  }));
+
+  // If the user's question mentions a specific move or square, include exact engine ground truth
+  const parsed = parseCoachQuestion(question, engine, options);
+  let mentionedMoveCheck = null;
+  let mentionedSquareCheck = null;
+
+  if (parsed.intent === 'move_eval') {
+    if (parsed.move) {
+      const ev = analyzePlayerMove(engine, parsed.move, { depth: 3, timeLimitMs: 160 });
+      if (ev) {
+        mentionedMoveCheck = {
+          requested: parsed.token,
+          san: engine.moveToSan(parsed.move),
+          legal: true,
+          rating: ev.meta.label,
+          evalText: ev.evalText,
+          cpLoss: ev.cpLoss,
+          explanation: ev.explanation,
+          bestSan: ev.bestSan || null,
+          line: buildShortPv(engine, parsed.move, 3)
+        };
+      }
+    } else {
+      mentionedMoveCheck = {
+        requested: parsed.token,
+        legal: false,
+        requestedCastleSide: parsed.requestedCastleSide || null
+      };
+    }
+  } else if (parsed.intent === 'square_inspect' && parsed.square >= 0) {
+    const sq = parsed.square;
+    const p = engine.board[sq];
+    mentionedSquareCheck = {
+      square: squareToAlgebraic(sq),
+      occupant: p ? `${colorName(p.color)} ${PIECE_NAMES[p.type]}` : 'empty',
+      whiteAttackers: engine.getAttackers(sq, WHITE).map(a => `${PIECE_NAMES[a.piece.type]}@${squareToAlgebraic(a.square)}`),
+      blackAttackers: engine.getAttackers(sq, BLACK).map(a => `${PIECE_NAMES[a.piece.type]}@${squareToAlgebraic(a.square)}`)
+    };
+  }
+
+  // Last move & player's last analyzed move
+  const lastRec = engine.history.length > 0 ? engine.history[engine.history.length - 1] : null;
+  const lastCoach = options.lastCoachAnalysis || null;
+  const legalMoves = status.over ? [] : engine.generateLegalMoves().map(m => engine.moveToSan(m));
+
+  return {
+    fen: engine.toFen(),
+    turn: colorName(engine.turn),
+    userSide: colorName(perspectiveColor),
+    moveNumber: Math.max(1, Math.ceil(engine.history.length / 2)),
+    phase,
+    gameStatus: status,
+    opening: {
+      eco: opening.eco || '',
+      name: opening.name || '',
+      plan: opening.plan || ''
+    },
+    evaluation: {
+      scoreWhiteCp: Math.round(scoreWhite),
+      evalText: adv.evalText,
+      summary: adv.summary
+    },
+    material: {
+      whiteAdvantage: mat.diff,
+      notes
+    },
+    kingSafety: {
+      user: myKing.summary,
+      opponent: oppKing.summary,
+      userCanCastleKingside: Boolean(engine.findLegalMove('O-O') && engine.turn === perspectiveColor),
+      userCanCastleQueenside: Boolean(engine.findLegalMove('O-O-O') && engine.turn === perspectiveColor)
+    },
+    pawnStructure: {
+      user: myPawns,
+      opponent: oppPawns
+    },
+    threats: {
+      userInCheck: engine.isInCheck(perspectiveColor),
+      opponentTacticalThreat: threats.tacticalThreat
+        ? { san: threats.tacticalThreat.san, isMate: threats.tacticalThreat.isMate, description: threats.tacticalThreat.description }
+        : null,
+      userHangingPieces: threats.hanging.map(h => `${getPieceSquareLabel(h.piece, h.square)}${h.undefended ? ' (undefended)' : ' (outnumbered)'}`),
+      opponentHangingPieces: oppHanging.map(h => `${getPieceSquareLabel(h.piece, h.square)}${h.undefended ? ' (undefended)' : ' (vulnerable)'}`),
+      userActivePins: myPins.map(p => `${getPieceSquareLabel(p.pinner, p.pinnerSq)} pins ${getPieceSquareLabel(p.pinned.piece, p.pinned.square)} to ${PIECE_NAMES[p.behind.piece.type]}`),
+      opponentActivePins: threats.enemyPins.map(p => `${getPieceSquareLabel(p.pinner, p.pinnerSq)} pins ${getPieceSquareLabel(p.pinned.piece, p.pinned.square)} to ${PIECE_NAMES[p.behind.piece.type]}`)
+    },
+    recentMoves,
+    lastMove: lastRec ? { san: lastRec.san, mover: colorName(lastRec.color) } : null,
+    lastPlayerMoveAnalysis: lastCoach ? {
+      san: lastCoach.playedSan,
+      rating: lastCoach.meta ? lastCoach.meta.label : lastCoach.classification,
+      cpLoss: lastCoach.cpLoss,
+      explanation: lastCoach.explanation,
+      bestSan: lastCoach.bestSan || null
+    } : null,
+    topCandidates,
+    mentionedMoveCheck,
+    mentionedSquareCheck,
+    legalMoves
+  };
+}
+
+const VALID_TONES = new Set(['emerald', 'cyan', 'indigo', 'amber', 'crimson', 'neutral']);
+const VALID_ARROW_TYPES = new Set(['best', 'alt', 'hint', 'threat']);
+const VALID_HIGHLIGHT_KINDS = new Set(['focus', 'danger', 'good']);
+
+export function hydrateRemoteCoachAnswer(engine, payload) {
+  if (!payload || typeof payload !== 'object' || typeof payload.headline !== 'string' || !payload.headline.trim()) {
+    return null;
+  }
+
+  const legalMoves = engine.generateLegalMoves();
+  const tone = VALID_TONES.has(payload.tone) ? payload.tone : 'cyan';
+  const tag = typeof payload.tag === 'string' && payload.tag.trim() ? payload.tag.trim().slice(0, 32) : 'AI Coach';
+  const headline = payload.headline.trim();
+  const bullets = Array.isArray(payload.bullets)
+    ? payload.bullets.filter(b => typeof b === 'string' && b.trim()).map(b => b.trim()).slice(0, 5)
+    : [];
+
+  const moves = [];
+  const arrows = [];
+  const seenUci = new Set();
+
+  if (Array.isArray(payload.suggestedMoves)) {
+    for (const item of payload.suggestedMoves.slice(0, 4)) {
+      if (!item || typeof item.san !== 'string') continue;
+      const resolved = tryResolveSanToken(engine, item.san.trim());
+      const move = resolved && resolved.move ? resolved.move : engine.findLegalMove(item.san.trim());
+      if (!move) continue;
+      const uci = moveToUci(move);
+      if (seenUci.has(uci)) continue;
+      seenUci.add(uci);
+
+      const san = engine.moveToSan(move, legalMoves);
+      const arrowType = VALID_ARROW_TYPES.has(item.arrowType) ? item.arrowType : (moves.length === 0 ? 'best' : 'alt');
+      moves.push({
+        san,
+        uci,
+        from: move.from,
+        to: move.to,
+        evalText: typeof item.evalText === 'string' ? item.evalText.slice(0, 12) : '',
+        label: typeof item.label === 'string' && item.label.trim() ? item.label.trim().slice(0, 24) : (moves.length === 0 ? 'Suggested' : 'Option'),
+        arrowType,
+        reason: typeof item.reason === 'string' && item.reason.trim()
+          ? item.reason.trim()
+          : describeConcreteMoveIdea(engine, move, { includeVerb: true })
+      });
+      if (arrows.length < 2) {
+        arrows.push({ from: move.from, to: move.to, type: arrowType });
+      }
+    }
+  }
+
+  const highlights = [];
+  const seenSq = new Set();
+  if (Array.isArray(payload.highlightSquares)) {
+    for (const hl of payload.highlightSquares.slice(0, 4)) {
+      if (!hl || typeof hl.square !== 'string') continue;
+      const clean = hl.square.trim().toLowerCase();
+      if (!/^[a-h][1-8]$/.test(clean)) continue;
+      const sq = algebraicToSquare(clean);
+      if (sq < 0 || seenSq.has(sq)) continue;
+      seenSq.add(sq);
+      highlights.push({
+        square: sq,
+        kind: VALID_HIGHLIGHT_KINDS.has(hl.kind) ? hl.kind : 'focus'
+      });
+    }
+  }
+
+  const followUpSuggestions = Array.isArray(payload.followUpSuggestions)
+    ? payload.followUpSuggestions.filter(s => typeof s === 'string' && s.trim()).map(s => s.trim().slice(0, 48)).slice(0, 3)
+    : [];
+
+  return {
+    intent: 'ai_coach',
+    source: 'ai',
+    tag,
+    tone,
+    headline,
+    bullets,
+    moves,
+    arrows,
+    highlights,
+    followUpSuggestions
+  };
 }

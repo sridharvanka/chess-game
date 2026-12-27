@@ -50,9 +50,30 @@ class ChessSubpathHandler(http.server.SimpleHTTPRequestHandler):
         else:
             self.path = rewritten
 
+    def _send_json(self, status_code, payload_str):
+        body = payload_str.encode("utf-8")
+        self.send_response(status_code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         self._rewrite_path()
+        if urlsplit(self.path).path == "/api/coach":
+            self._send_json(200, '{"ok":true,"configured":false}')
+            return
         return super().do_GET()
+
+    def do_POST(self):
+        self._rewrite_path()
+        content_len = int(self.headers.get("Content-Length", "0") or "0")
+        if content_len > 0:
+            self.rfile.read(min(content_len, 1_048_576))
+        if urlsplit(self.path).path == "/api/coach":
+            self._send_json(503, '{"ok":false,"fallback":true,"reason":"static_dev_server"}')
+            return
+        self._send_json(404, '{"ok":false,"error":"not_found"}')
 
     def do_HEAD(self):
         self._rewrite_path()

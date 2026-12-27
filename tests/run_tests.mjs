@@ -34,7 +34,9 @@ import {
   CoachSession,
   analyzePlayerMove,
   getHint,
-  askCoach
+  askCoach,
+  buildCoachBoardContext,
+  hydrateRemoteCoachAnswer
 } from '../js/coach.js';
 
 // Cross-runtime logger (JavaScriptCore `print` or Node `console.log`)
@@ -802,6 +804,104 @@ test('askCoach() explains the board, plans, threats, candidate moves, squares, a
   const overResp = askCoach(mateOver, 'Explain this board', { perspectiveColor: WHITE });
   assertEqual(overResp.tag, 'Game Over', 'Game over tag');
   assert(overResp.headline.includes('Checkmate'), 'Game over headline mentions checkmate');
+});
+
+test('askCoach() handles natural-language moves, castling side, tactics, follow-ups, concepts, and honest fallback', () => {
+  const eng = new ChessEngine(STARTING_FEN);
+  for (const uci of ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'f8c5', 'd2d3', 'g8f6']) {
+    eng.makeMove(uci);
+  }
+
+  // 1. Natural-language piece moves must NOT misparse as bare pawn moves
+  const nc3 = askCoach(eng, 'Should I move my knight to c3?', { perspectiveColor: WHITE });
+  assertEqual(nc3.intent, 'move_eval', 'Natural move intent for knight to c3');
+  assert(nc3.headline.includes('Nc3'), `Expected Nc3 evaluated (not pawn c3), got: ${nc3.headline}`);
+
+  const bg5 = askCoach(eng, 'What if I move my bishop to g5?', { perspectiveColor: WHITE });
+  assertEqual(bg5.intent, 'move_eval', 'Natural move intent for bishop to g5');
+  assert(bg5.headline.includes('Bg5'), `Expected Bg5 evaluated, got: ${bg5.headline}`);
+
+  const sacF7 = askCoach(eng, 'Can I sacrifice on f7?', { perspectiveColor: WHITE });
+  assertEqual(sacF7.intent, 'move_eval', 'Sacrifice on f7 resolves to Bxf7+');
+  assert(sacF7.headline.includes('Bxf7+'), `Expected Bxf7+ evaluated, got: ${sacF7.headline}`);
+
+  // 2. Explicit queenside castling must NOT silently substitute O-O
+  const castleQ = askCoach(eng, 'Should I castle queenside?', { perspectiveColor: WHITE });
+  assertEqual(castleQ.intent, 'move_eval', 'Castling queenside intent');
+  assert(castleQ.headline.includes('O-O-O') && castleQ.headline.includes('isn’t legal'), `Expected O-O-O illegal explanation, got: ${castleQ.headline}`);
+  assert(castleQ.bullets.some(b => b.includes('b1')), 'Should identify blocking queenside pieces');
+
+  // 3. Dedicated intents no longer collapse into Board Overview
+  assertEqual(askCoach(eng, 'How should I play this position?', { perspectiveColor: WHITE }).intent, 'plan', 'How should I play -> plan');
+  assertEqual(askCoach(eng, 'How do I attack?', { perspectiveColor: WHITE }).intent, 'attack', 'How do I attack -> attack');
+  assertEqual(askCoach(eng, 'How do I defend?', { perspectiveColor: WHITE }).intent, 'defense', 'How do I defend -> defense');
+  assertEqual(askCoach(eng, 'Should I develop my pieces?', { perspectiveColor: WHITE }).intent, 'development', 'Develop -> development');
+  assertEqual(askCoach(eng, 'Am I castled?', { perspectiveColor: WHITE }).intent, 'king_safety', 'Am I castled -> king_safety');
+  assertEqual(askCoach(eng, 'What is a pin?', { perspectiveColor: WHITE }).intent, 'concept_help', 'What is a pin -> concept_help');
+
+  // 4. Player's own last move even after opponent replied ("What did I miss?" / "Why was that a blunder?")
+  const myLast = askCoach(eng, 'Why was that a blunder?', { perspectiveColor: WHITE });
+  assertEqual(myLast.intent, 'my_last_move', 'Why was that a blunder -> my_last_move (not threats)');
+  assert(myLast.headline.includes('d3'), `Expected White's last move d3 reviewed, got: ${myLast.headline}`);
+
+  // 5. Tactics detection finds mate-in-1
+  const matePos = new ChessEngine('6k1/5ppp/8/8/8/8/8/3R2K1 w - - 0 1');
+  const tac = askCoach(matePos, 'Can I checkmate?', { perspectiveColor: WHITE });
+  assertEqual(tac.intent, 'tactics', 'Can I checkmate -> tactics');
+  assert(tac.headline.includes('Rd8#'), `Expected Rd8# detected, got: ${tac.headline}`);
+
+  // 6. Follow-up question uses askHistory context
+  const firstPlan = askCoach(eng, 'What is my best plan?', { perspectiveColor: WHITE });
+  const followup = askCoach(eng, 'Why?', {
+    perspectiveColor: WHITE,
+    askHistory: [{ question: 'What is my best plan?', answer: firstPlan }]
+  });
+  assertEqual(followup.intent, 'followup', 'Follow-up "Why?" uses prior answer');
+  assert(followup.headline.includes(firstPlan.moves[0].san), `Expected follow-up to reference ${firstPlan.moves[0].san}, got: ${followup.headline}`);
+
+  // 7. Honest unknown fallback (distinct from explain_board)
+  const unknown = askCoach(eng, 'Tell me a joke about unicorns', { perspectiveColor: WHITE });
+  assertEqual(unknown.intent, 'unknown', 'Unrecognized question -> unknown fallback');
+  assertEqual(unknown.tag, 'Offline Coach', 'Honest offline fallback tag');
+});
+
+test('buildCoachBoardContext() & hydrateRemoteCoachAnswer() ground and validate AI responses', () => {
+  const eng = new ChessEngine(STARTING_FEN);
+  for (const uci of ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'f8c5']) {
+    eng.makeMove(uci);
+  }
+
+  const ctx = buildCoachBoardContext(eng, 'What if I move my knight to c3?', { perspectiveColor: WHITE });
+  assertEqual(ctx.fen, eng.toFen(), 'Context FEN matches engine');
+  assertEqual(ctx.opening.name, 'Italian Game: Giuoco Piano', 'Context opening recognized');
+  assert(Array.isArray(ctx.topCandidates) && ctx.topCandidates.length >= 1, 'Context has top candidates');
+  assert(Array.isArray(ctx.legalMoves) && ctx.legalMoves.includes('Nc3'), 'Context includes legal moves list');
+  assert(ctx.mentionedMoveCheck && ctx.mentionedMoveCheck.san === 'Nc3' && ctx.mentionedMoveCheck.legal === true, 'Context includes ground-truth move check for Nc3');
+
+  // Hydrator keeps valid legal moves and silently filters out hallucinated illegal moves
+  const hydrated = hydrateRemoteCoachAnswer(eng, {
+    tag: 'Strategy',
+    tone: 'emerald',
+    headline: 'Develop your knight with Nc3 or castle kingside.',
+    bullets: ['Nc3 protects e4 and develops toward the center.', 'O-O secures your king.'],
+    suggestedMoves: [
+      { san: 'Nc3', label: 'Develop', arrowType: 'best', reason: 'Develops knight and guards e4.' },
+      { san: 'Qh8#', label: 'Hallucinated illegal move', arrowType: 'alt', reason: 'Illegal!' }
+    ],
+    highlightSquares: [
+      { square: 'c3', kind: 'good' },
+      { square: 'z9', kind: 'danger' }
+    ],
+    followUpSuggestions: ['What if Black plays Nf6?']
+  });
+
+  assert(hydrated, 'Hydrated answer should not be null');
+  assertEqual(hydrated.source, 'ai', 'Hydrated answer marked source=ai');
+  assertEqual(hydrated.moves.length, 1, 'Illegal move Qh8# must be filtered out');
+  assertEqual(hydrated.moves[0].san, 'Nc3', 'Legal move Nc3 preserved');
+  assertEqual(hydrated.arrows.length, 1, 'Arrow created for legal Nc3');
+  assertEqual(hydrated.highlights.length, 1, 'Invalid square z9 filtered out');
+  assertEqual(hydrated.highlights[0].square, algebraicToSquare('c3'), 'Valid highlight c3 preserved');
 });
 
 // ============================================================================

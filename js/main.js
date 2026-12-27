@@ -27,7 +27,9 @@ import {
   CoachSession,
   analyzePlayerMove,
   getHint,
-  askCoach
+  askCoach,
+  buildCoachBoardContext,
+  hydrateRemoteCoachAnswer
 } from './coach.js';
 
 import { getPieceSvg, getPieceLabel } from './pieces.js';
@@ -125,6 +127,7 @@ const state = {
   coachHighlights: [], // { square, kind: 'focus' | 'danger' | 'good' }
   askHistory: [], // { question, answer, contextLabel }
   askThreadCollapsed: false,
+  aiCoachUnavailable: false,
   showBestArrow: true,
   lastCoachAnalysis: null,
   drag: {
@@ -187,6 +190,7 @@ const el = {
   btnNextHint: document.getElementById('btn-next-hint'),
   btnClearHint: document.getElementById('btn-clear-hint'),
   coachChatThread: document.getElementById('coach-chat-thread'),
+  coachAskPill: document.getElementById('coach-ask-pill'),
   coachAskForm: document.getElementById('coach-ask-form'),
   coachAskInput: document.getElementById('coach-ask-input'),
   btnAskSubmit: document.getElementById('btn-ask-submit'),
@@ -1163,6 +1167,51 @@ function getAskContextLabel() {
   return `Move ${moveNum} · ${turnLabel}`;
 }
 
+async function fetchRemoteCoachAnswer(question, boardContext, priorHistory) {
+  if (state.aiCoachUnavailable || typeof fetch !== 'function') {
+    return null;
+  }
+
+  const compactHistory = priorHistory
+    .filter(item => item && item.answer)
+    .slice(-6)
+    .map(item => ({
+      question: item.question,
+      headline: item.answer.headline || '',
+      bullets: Array.isArray(item.answer.bullets) ? item.answer.bullets.slice(0, 3) : []
+    }));
+
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 12000) : null;
+
+  try {
+    const resp = await fetch('/chess/api/coach', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        question,
+        boardContext,
+        history: compactHistory
+      }),
+      signal: controller ? controller.signal : undefined
+    });
+
+    const data = await resp.json().catch(() => null);
+    if (resp.status === 503 && data && (data.reason === 'ai_not_configured' || data.reason === 'static_dev_server')) {
+      state.aiCoachUnavailable = true;
+      return null;
+    }
+    if (!resp.ok || !data || !data.ok || !data.answer) {
+      return null;
+    }
+    return data.answer;
+  } catch {
+    return null;
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+  }
+}
+
 function handleAskCoach(questionText) {
   const trimmed = (questionText || '').trim();
   if (!trimmed) return;
@@ -1173,6 +1222,10 @@ function handleAskCoach(questionText) {
   const gen = state.gameGeneration;
   const perspectiveColor = state.mode === '2p' ? engine.turn : state.mode;
   const contextLabel = getAskContextLabel();
+  const engineSnapshot = engine.clone();
+  const fenAtAsk = engineSnapshot.toFen();
+  const lastAnalysisSnapshot = state.lastCoachAnalysis;
+  const priorHistory = state.askHistory.filter(item => item && item.answer).slice(-8);
 
   const entry = {
     question: trimmed,
@@ -1186,17 +1239,43 @@ function handleAskCoach(questionText) {
 
   renderCoachChatThread();
 
-  setTimeout(() => {
+  setTimeout(async () => {
     if (gen !== state.gameGeneration) return;
-    const answer = askCoach(engine, trimmed, {
-      perspectiveColor,
-      lastCoachAnalysis: state.lastCoachAnalysis
-    });
+
+    let answer = null;
+    if (!state.aiCoachUnavailable) {
+      const boardContext = buildCoachBoardContext(engineSnapshot, trimmed, {
+        perspectiveColor,
+        lastCoachAnalysis: lastAnalysisSnapshot,
+        askHistory: priorHistory
+      });
+      const remotePayload = await fetchRemoteCoachAnswer(trimmed, boardContext, priorHistory);
+      if (gen !== state.gameGeneration) return;
+      if (remotePayload) {
+        answer = hydrateRemoteCoachAnswer(engineSnapshot, remotePayload);
+      }
+    }
+
+    if (answer) {
+      if (el.coachAskPill) el.coachAskPill.textContent = 'AI Coach';
+    } else {
+      answer = askCoach(engineSnapshot, trimmed, {
+        perspectiveColor,
+        lastCoachAnalysis: lastAnalysisSnapshot,
+        askHistory: priorHistory
+      });
+      if (el.coachAskPill) el.coachAskPill.textContent = 'Local Engine';
+    }
+
     entry.answer = answer;
-    state.previewArrow = null;
-    state.pinnedPreviewUci = null;
-    state.coachArrows = Array.isArray(answer.arrows) ? answer.arrows.slice() : [];
-    state.coachHighlights = Array.isArray(answer.highlights) ? answer.highlights.slice() : [];
+
+    // Only draw arrows/highlights if the board is still on the same position
+    if (engine.toFen() === fenAtAsk) {
+      state.previewArrow = null;
+      state.pinnedPreviewUci = null;
+      state.coachArrows = Array.isArray(answer.arrows) ? answer.arrows.slice() : [];
+      state.coachHighlights = Array.isArray(answer.highlights) ? answer.highlights.slice() : [];
+    }
 
     renderCoachChatThread();
     renderBoard();
