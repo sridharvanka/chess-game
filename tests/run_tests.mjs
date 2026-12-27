@@ -863,6 +863,12 @@ test('askCoach() handles natural-language moves, castling side, tactics, follow-
   const unknown = askCoach(eng, 'Tell me a joke about unicorns', { perspectiveColor: WHITE });
   assertEqual(unknown.intent, 'unknown', 'Unrecognized question -> unknown fallback');
   assertEqual(unknown.tag, 'Offline Coach', 'Honest offline fallback tag');
+
+  // 8. "should i exchange knights at the center of the board or hold on?" must NOT misroute to pawns!
+  const knightTradePos = new ChessEngine('r1bq1rk1/ppp2ppp/2p5/3pn3/3P4/2P2N2/PP3PPP/R1BQ1RK1 w - - 0 11');
+  const tradeResp = askCoach(knightTradePos, 'should i exchange knights at the center of the board or hold on?', { perspectiveColor: WHITE });
+  assertEqual(tradeResp.intent, 'trades_endgame', 'Exchange knights at center -> trades_endgame (not pawns)');
+  assert(tradeResp.headline.includes('Nxe5') || tradeResp.bullets.some(b => b.includes('Nxe5')), `Expected concrete knight exchange Nxe5 evaluated, got: ${tradeResp.headline}`);
 });
 
 test('buildCoachBoardContext() & hydrateRemoteCoachAnswer() ground and validate AI responses', () => {

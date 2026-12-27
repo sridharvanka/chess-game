@@ -1952,14 +1952,19 @@ function parseCoachQuestion(question, engine, options = {}) {
     return { intent: 'king_safety' };
   }
 
-  // 15. Pawn structure / center
-  if (/\b(pawn|pawns|structure|passed|isolated|doubled|center|centre|space)\b/i.test(lower)) {
-    return { intent: 'pawns' };
+  // 15. Trades, exchanges & endgame (checked BEFORE pawns so "exchange knights in the center" doesn't misroute!)
+  if (/\b(trade|trades|trading|exchange|exchanging|swap|swapping|simplify|endgame|promote|promotion|keep\s+(?:the\s+)?tension|hold\s+(?:the\s+)?tension)\b/i.test(lower)) {
+    const tradePieceMatch = lower.match(/\b(queen|rook|bishop|knight|pawn)s?\b/);
+    const tradePieceMap = { queen: QUEEN, rook: ROOK, bishop: BISHOP, knight: KNIGHT, pawn: PAWN };
+    return {
+      intent: 'trades_endgame',
+      pieceType: tradePieceMatch ? tradePieceMap[tradePieceMatch[1]] : null
+    };
   }
 
-  // 16. Trades & endgame
-  if (/\b(trade|trades|trading|exchange|simplify|endgame|promote|promotion)\b/i.test(lower)) {
-    return { intent: 'trades_endgame' };
+  // 16. Pawn structure / center
+  if (/\b(pawn|pawns|structure|passed|isolated|doubled|center|centre|space)\b/i.test(lower)) {
+    return { intent: 'pawns' };
   }
 
   // 17. Specific piece type inspection
@@ -2840,7 +2845,7 @@ function answerPawnStructure(engine, perspectiveColor) {
   };
 }
 
-function answerTradesAndEndgame(engine, perspectiveColor) {
+function answerTradesAndEndgame(engine, perspectiveColor, requestedPieceType = null) {
   const status = engine.getGameStatus();
   if (status.over) return answerGameOver(engine, perspectiveColor, status);
 
@@ -2848,42 +2853,126 @@ function answerTradesAndEndgame(engine, perspectiveColor) {
   const userDiff = perspectiveColor === WHITE ? mat.diff : -mat.diff;
   const endgame = isEndgame(engine);
   const bullets = [];
+  const moves = [];
+  const arrows = [];
+  const highlights = [];
   let headline;
   let tone = 'cyan';
 
-  if (userDiff >= 2) {
+  const { candidates } = getTopCandidates(engine, { depth: 3, timeLimitMs: 180, maxCount: 3 });
+  const bestOverall = candidates[0] || null;
+  const bestHold = candidates.find(c => !c.move.captured) || null;
+
+  // Look for concrete legal exchanges on the board (prioritizing any requested piece type like "knights")
+  let bestTrade = null;
+  if (engine.turn === perspectiveColor) {
+    const legalMoves = engine.generateLegalMoves();
+    const captures = legalMoves.filter(m => m.captured);
+    let tradePool = [];
+    if (requestedPieceType) {
+      // Same-type exchange first (e.g., Knight takes Knight), then any capture by or of that piece type
+      tradePool = captures.filter(m => m.piece.type === requestedPieceType && m.captured.type === requestedPieceType);
+      if (tradePool.length === 0) {
+        tradePool = captures.filter(m => m.piece.type === requestedPieceType || m.captured.type === requestedPieceType);
+      }
+    } else {
+      tradePool = captures.filter(m => m.piece.type !== PAWN || m.captured.type !== PAWN);
+      if (tradePool.length === 0) tradePool = captures;
+    }
+
+    for (const cm of tradePool.slice(0, 6)) {
+      const ev = evaluateMove(engine, cm, { depth: 2, timeLimitMs: 55, quiescenceDepth: 3 });
+      if (!ev) continue;
+      if (!bestTrade || ev.score > bestTrade.score) {
+        bestTrade = {
+          move: cm,
+          san: engine.moveToSan(cm, legalMoves),
+          uci: moveToUci(cm),
+          from: cm.from,
+          to: cm.to,
+          score: ev.score,
+          scoreWhite: ev.scoreWhite,
+          evalText: formatEval(ev.scoreWhite),
+          reason: describeConcreteMoveIdea(engine, cm, { includeVerb: true })
+        };
+      }
+    }
+  }
+
+  const reqLabel = requestedPieceType ? `${PIECE_NAMES[requestedPieceType]}s` : 'pieces';
+
+  if (bestTrade) {
+    const compareBase = bestHold || bestOverall;
+    const diffCp = compareBase ? (bestTrade.score - compareBase.score) : 0;
+
+    if (!compareBase || bestTrade.uci === compareBase.uci || diffCp >= -25) {
+      tone = 'emerald';
+      headline = `Yes — exchanging with ${bestTrade.san} (${bestTrade.evalText}) is strong here.`;
+      bullets.push(`${bestTrade.san} (${bestTrade.evalText}): ${bestTrade.reason}`);
+      if (bestHold && bestHold.uci !== bestTrade.uci) {
+        bullets.push(`Holding tension with ${bestHold.san} (${bestHold.evalText}) is also playable, though trading is at least as strong.`);
+      }
+      arrows.push({ from: bestTrade.from, to: bestTrade.to, type: 'best' });
+      highlights.push({ square: bestTrade.to, kind: 'good' });
+      moves.push({ ...bestTrade, label: 'Trade option', arrowType: 'best' });
+      if (bestHold && bestHold.uci !== bestTrade.uci) {
+        moves.push({ ...bestHold, label: 'Hold tension', arrowType: 'alt' });
+      }
+    } else {
+      const gapPawns = (Math.abs(diffCp) / 100).toFixed(1);
+      tone = 'amber';
+      headline = `Better to hold off — ${compareBase.san} (${compareBase.evalText}) beats trading with ${bestTrade.san} (${bestTrade.evalText}).`;
+      bullets.push(`Holding tension with ${compareBase.san} keeps roughly +${gapPawns} more advantage: ${compareBase.reason}`);
+      bullets.push(`If you exchange right away with ${bestTrade.san} (${bestTrade.evalText}), it helps your opponent ease their position.`);
+      arrows.push({ from: compareBase.from, to: compareBase.to, type: 'best' });
+      highlights.push({ square: bestTrade.to, kind: 'focus' });
+      moves.push({ ...compareBase, label: 'Hold tension', arrowType: 'best' });
+      moves.push({ ...bestTrade, label: 'Trade option', arrowType: 'alt' });
+    }
+  } else if (requestedPieceType) {
+    headline = `No immediate ${PIECE_NAMES[requestedPieceType]} exchange is legal on this turn.`;
+    bullets.push(`None of your ${reqLabel} can trade directly right now.`);
+    if (bestOverall) {
+      bullets.push(`Instead, consider ${bestOverall.san} (${bestOverall.evalText}) — ${bestOverall.reason.charAt(0).toLowerCase() + bestOverall.reason.slice(1)}`);
+      arrows.push({ from: bestOverall.from, to: bestOverall.to, type: 'best' });
+      moves.push(...candidates.slice(0, 2));
+    }
+  } else if (userDiff >= 2) {
     headline = `You're up +${userDiff} in material — trading pieces favors you!`;
     tone = 'emerald';
-    bullets.push('Rule of thumb: when ahead in material, trade pieces (especially queens) to simplify into a won endgame, while avoiding unnecessary pawn trades.');
+    bullets.push('When ahead in material, trade pieces (especially queens) to simplify into a won endgame, while avoiding unnecessary pawn trades.');
+    moves.push(...candidates.slice(0, 2));
   } else if (userDiff <= -2) {
     headline = `You're down ${userDiff} in material — avoid equal piece trades.`;
     tone = 'amber';
-    bullets.push('Keep pieces (especially queens and knights) on the board to create counterplay and tactical chances; trading down helps your opponent convert.');
+    bullets.push('Keep pieces (especially queens and knights) on the board to create counterplay and tactical chances.');
+    moves.push(...candidates.slice(0, 2));
   } else {
     headline = 'Material is roughly even — only trade when it improves your structure or activity.';
     bullets.push('Good trades remove your opponent’s most active piece, damage their pawn structure, or leave you with a superior minor piece.');
+    moves.push(...candidates.slice(0, 2));
+  }
+
+  if (userDiff >= 2 && bestTrade) {
+    bullets.push(`Material context: you're up +${userDiff}, so favorable simplifications generally help you convert.`);
+  } else if (userDiff <= -2 && bestTrade) {
+    bullets.push(`Material context: you're down ${userDiff}, so prefer keeping pieces on the board unless a trade wins material or fixes a threat.`);
   }
 
   if (endgame) {
     bullets.push('Endgame focus: centralize your king actively and race to create or push a passed pawn.');
   }
 
-  const { candidates } = getTopCandidates(engine, { depth: 3, timeLimitMs: 170, maxCount: 2 });
-  const captureMove = candidates.find(c => c.move.captured);
-  if (captureMove) {
-    bullets.push(`Tactical trade on the board: ${captureMove.san} (${captureMove.evalText}) — ${captureMove.reason.charAt(0).toLowerCase() + captureMove.reason.slice(1)}`);
-  }
-
   return {
     intent: 'trades_endgame',
-    tag: endgame ? 'Endgame' : 'Trades',
+    tag: endgame ? 'Endgame' : (requestedPieceType ? `Trade · ${capFirst(PIECE_NAMES[requestedPieceType])}s` : 'Trades'),
     tone,
     headline,
     bullets,
-    moves: candidates,
-    arrows: captureMove ? [{ from: captureMove.from, to: captureMove.to, type: 'alt' }] : [],
-    highlights: [],
-    followUpSuggestions: ['My plan', 'Pawn structure']
+    moves,
+    arrows,
+    highlights,
+    followUpSuggestions: ['What is my best plan?', 'What is my opponent threatening?']
   };
 }
 
@@ -3679,7 +3768,7 @@ export function askCoach(engine, question, options = {}) {
     case 'pawns':
       return answerPawnStructure(engine, perspectiveColor);
     case 'trades_endgame':
-      return answerTradesAndEndgame(engine, perspectiveColor);
+      return answerTradesAndEndgame(engine, perspectiveColor, parsed.pieceType || null);
     case 'piece_type':
       return answerPieceType(engine, perspectiveColor, parsed.pieceType);
     case 'explain_board':
