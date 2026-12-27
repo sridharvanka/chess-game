@@ -33,8 +33,16 @@ Rules you MUST follow:
   "followUpSuggestions": ["2 to 3 short, natural follow-up questions"]
 }`;
 
-function getGatewayToken() {
-  return (process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN || '').trim();
+function getGatewayToken(request) {
+  const apiKey = (process.env.AI_GATEWAY_API_KEY || '').trim();
+  if (apiKey) return apiKey;
+
+  const headerOidc = request && request.headers && typeof request.headers.get === 'function'
+    ? (request.headers.get('x-vercel-oidc-token') || '').trim()
+    : '';
+  if (headerOidc) return headerOidc;
+
+  return (process.env.VERCEL_OIDC_TOKEN || '').trim();
 }
 
 function getGatewayModel() {
@@ -85,8 +93,8 @@ function sanitizeHistory(history) {
   return messages;
 }
 
-export async function GET() {
-  const configured = Boolean(getGatewayToken());
+export async function GET(request) {
+  const configured = Boolean(getGatewayToken(request));
   return Response.json(
     { ok: true, configured, model: getGatewayModel() },
     { status: 200, headers: { 'Cache-Control': 'no-store' } }
@@ -94,7 +102,7 @@ export async function GET() {
 }
 
 export async function POST(request) {
-  const token = getGatewayToken();
+  const token = getGatewayToken(request);
   if (!token) {
     return Response.json(
       { ok: false, fallback: true, reason: 'ai_not_configured' },
